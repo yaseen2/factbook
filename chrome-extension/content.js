@@ -1,6 +1,20 @@
-(function() {
-  // Define initialization function on window to be triggered by service worker
-  window.initScholarsLedgerModal = function(selectionText, pageTitle, pageUrl) {
+(function () {
+  const PREDEFINED_CATEGORIES = [
+    "Economy & Development",
+    "Democracy & Governance",
+    "Foreign Policy & Geopolitics",
+    "Climate Change & Environment",
+    "Technology & Digital Era",
+    "Gender & Women Empowerment",
+    "Education & Youth",
+    "Internal Security & Extremism",
+    "Justice & Human Rights",
+    "Society & Culture",
+    "Islamic Studies (Islamiat)",
+    "Miscellaneous"
+  ];
+
+  window.initScholarsLedgerModal = function (selectionText, pageTitle, pageUrl) {
     // 1. Remove existing modal if any
     const existingRoot = document.getElementById("scholars-ledger-modal-root");
     if (existingRoot) {
@@ -14,12 +28,15 @@
 
     const shadow = root.attachShadow({ mode: "open" });
 
-    // 3. Inject CSS styling
+    // 3. Inject pure CSS (no Tailwind shorthands)
     const style = document.createElement("style");
     style.textContent = `
       :host {
         all: initial;
         display: block;
+      }
+      * {
+        box-sizing: border-box;
       }
       .backdrop {
         position: fixed;
@@ -27,29 +44,30 @@
         left: 0;
         width: 100vw;
         height: 100vh;
-        background: rgba(8, 7, 12, 0.7);
+        background: rgba(8, 7, 12, 0.72);
         backdrop-filter: blur(4px);
         z-index: 2147483647;
         display: flex;
         align-items: center;
         justify-content: center;
+        padding: 16px;
         font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
         opacity: 0;
-        transition: opacity 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+        transition: opacity 0.22s cubic-bezier(0.16, 1, 0.3, 1);
       }
       .backdrop.show {
         opacity: 1;
       }
       .modal-card {
         background: #12111A;
-        border: 1px solid rgba(99, 102, 241, 0.25);
-        box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.5), 0 10px 10px -5px rgba(0, 0, 0, 0.4);
+        border: 1px solid rgba(99, 102, 241, 0.28);
+        box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.65);
         width: 100%;
-        max-width: 520px;
+        max-width: 540px;
         border-radius: 20px;
         overflow: hidden;
         transform: scale(0.95) translateY(10px);
-        transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+        transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
         display: flex;
         flex-direction: column;
         max-height: 90vh;
@@ -57,12 +75,10 @@
       .backdrop.show .modal-card {
         transform: scale(1) translateY(0);
       }
-      
-      /* Header Styling */
       .modal-header {
         background: #090810;
-        padding: 18px 24px;
-        border-b: 1px solid rgba(255, 255, 255, 0.05);
+        padding: 16px 22px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -72,7 +88,7 @@
         align-items: center;
         gap: 10px;
         color: #F8FAFC;
-        font-size: 16px;
+        font-size: 15px;
         font-weight: 700;
         letter-spacing: -0.01em;
       }
@@ -84,9 +100,9 @@
       .header-badge {
         font-family: monospace;
         font-size: 9px;
-        background: rgba(99, 102, 241, 0.15);
-        color: #818CF8;
-        padding: 2.5px 8px;
+        background: rgba(99, 102, 241, 0.16);
+        color: #A5B4FC;
+        padding: 3px 8px;
         border-radius: 6px;
         text-transform: uppercase;
         font-weight: 700;
@@ -97,7 +113,7 @@
         border: none;
         color: #94A3B8;
         cursor: pointer;
-        padding: 5px;
+        padding: 6px;
         border-radius: 8px;
         display: flex;
         align-items: center;
@@ -108,19 +124,27 @@
         background: rgba(255, 255, 255, 0.08);
         color: #F1F5F9;
       }
-
-      /* Form Content */
       .modal-body {
-        padding: 24px;
+        padding: 20px 22px;
         overflow-y: auto;
         display: flex;
         flex-direction: column;
-        gap: 16px;
+        gap: 14px;
       }
       .form-group {
         display: flex;
         flex-direction: column;
         gap: 6px;
+      }
+      .form-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      @media (max-width: 520px) {
+        .form-row {
+          grid-template-columns: 1fr;
+        }
       }
       .form-label {
         font-family: monospace;
@@ -128,69 +152,104 @@
         font-weight: 700;
         color: #94A3B8;
         text-transform: uppercase;
-        letter-spacing: 0.08em;
+        letter-spacing: 0.07em;
       }
-      .text-input, .textarea-input {
+      .text-input, .textarea-input, .select-input {
+        width: 100%;
         background: #171622;
         border: 1px solid #2D2B3F;
         border-radius: 10px;
         color: #F8FAFC;
-        padding: 10px 12px;
+        padding: 9px 12px;
         font-size: 13px;
         outline: none;
         transition: all 0.2s;
         font-family: inherit;
       }
-      .text-input:focus, .textarea-input:focus {
+      .text-input:focus, .textarea-input:focus, .select-input:focus {
         border-color: #6366F1;
-        box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.15);
+        box-shadow: 0 0 0 2px rgba(99, 102, 241, 0.16);
         background: #1B1A2A;
       }
       .textarea-input {
         resize: vertical;
         line-height: 1.5;
       }
-
-      /* Feedback Messages */
       .status-banner {
-        padding: 12px 16px;
+        padding: 12px 14px;
         border-radius: 12px;
         font-size: 12px;
-        line-height: 1.4;
+        line-height: 1.45;
         display: none;
         align-items: flex-start;
         gap: 10px;
       }
       .status-banner.error {
         display: flex;
-        background: rgba(244, 63, 94, 0.1);
-        border: 1px solid rgba(244, 63, 94, 0.2);
+        background: rgba(244, 63, 94, 0.12);
+        border: 1px solid rgba(244, 63, 94, 0.28);
         color: #FDA4AF;
+      }
+      .status-banner.warning {
+        display: flex;
+        background: rgba(245, 158, 11, 0.12);
+        border: 1px solid rgba(245, 158, 11, 0.3);
+        color: #FCD34D;
       }
       .status-banner.success {
         display: flex;
-        background: rgba(16, 185, 129, 0.1);
-        border: 1px solid rgba(16, 185, 129, 0.2);
+        background: rgba(16, 185, 129, 0.12);
+        border: 1px solid rgba(16, 185, 129, 0.28);
         color: #6EE7B7;
       }
-
-      /* Footer Buttons */
+      .banner-icon {
+        flex-shrink: 0;
+        margin-top: 1px;
+      }
+      .banner-title {
+        font-weight: 700;
+        display: block;
+      }
+      .banner-detail {
+        margin-top: 2px;
+        font-size: 11.5px;
+        opacity: 0.95;
+        display: block;
+        word-break: break-word;
+      }
+      .preview-box {
+        display: none;
+        background: #0D0C14;
+        border: 1px solid #2D2B3F;
+        border-left: 3px solid #3B82F6;
+        border-radius: 12px;
+        padding: 14px;
+        color: #E2E8F0;
+        font-size: 12px;
+        line-height: 1.55;
+        white-space: pre-wrap;
+        max-height: 220px;
+        overflow-y: auto;
+      }
+      .preview-box.visible {
+        display: block;
+      }
       .modal-footer {
-        padding: 16px 24px 24px 24px;
+        padding: 14px 22px 20px 22px;
         display: flex;
         align-items: center;
         justify-content: flex-end;
-        gap: 12px;
-        border-t: 1px solid rgba(255, 255, 255, 0.05);
+        gap: 10px;
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
       }
       .btn {
-        padding: 10px 20px;
+        padding: 9px 18px;
         border-radius: 10px;
         font-size: 13px;
         font-weight: 600;
         cursor: pointer;
         transition: all 0.2s;
-        display: flex;
+        display: inline-flex;
         align-items: center;
         justify-content: center;
         gap: 8px;
@@ -198,29 +257,30 @@
       }
       .btn-cancel {
         background: #252433;
-        color: #94A3B8;
+        color: #CBD5E1;
         border: 1px solid #2D2B3F;
       }
       .btn-cancel:hover:not(:disabled) {
         background: #2D2C3F;
-        color: #F1F5F9;
+        color: #F8FAFC;
         border-color: #3B3856;
       }
       .btn-submit {
-        background: linear-gradient(135deg, #4F46E5 0%, #4338CA 100%);
+        background: linear-gradient(135deg, #4F46E5 0%, #3B82F6 100%);
         color: #FFFFFF;
-        box-shadow: 0 4px 12px rgba(79, 70, 229, 0.2);
+        box-shadow: 0 4px 12px rgba(79, 70, 229, 0.25);
       }
       .btn-submit:hover:not(:disabled) {
-        background: linear-gradient(135deg, #5A52F9 0%, #4B3FE0 100%);
-        box-shadow: 0 4px 16px rgba(79, 70, 229, 0.35);
+        background: linear-gradient(135deg, #5A52F9 0%, #2563EB 100%);
+      }
+      .btn-success {
+        background: linear-gradient(135deg, #059669 0%, #047857 100%);
+        color: #FFFFFF;
       }
       .btn:disabled {
         opacity: 0.5;
         cursor: not-allowed;
       }
-
-      /* Spinner */
       .spinner {
         width: 14px;
         height: 14px;
@@ -235,11 +295,10 @@
     `;
     shadow.appendChild(style);
 
-    // 4. Create Modal Markup
+    // 4. Static modal structure (zero untrusted dynamic interpolation)
     const backdrop = document.createElement("div");
     backdrop.className = "backdrop";
-    
-    // SVG icons helper
+
     const bookOpenIcon = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>`;
     const sparklesIcon = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/></svg>`;
     const closeIcon = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
@@ -257,32 +316,41 @@
 
         <form id="capture-inline-form">
           <div class="modal-body">
-            
             <div class="status-banner" id="status-display-banner"></div>
+            <div class="preview-box" id="card-preview-box"></div>
 
-            <div class="form-group">
-              <label class="form-label" for="evidence-text">Highlighted Text Evidence</label>
-              <textarea class="textarea-input" id="evidence-text" rows="4" required></textarea>
+            <div id="form-fields-container" style="display:flex;flex-direction:column;gap:14px;">
+              <div class="form-group">
+                <label class="form-label" for="evidence-text">Highlighted Text Evidence</label>
+                <textarea class="textarea-input" id="evidence-text" rows="4" required placeholder="Paste or highlight citation text..."></textarea>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="evidence-category">Target Category</label>
+                <select class="select-input" id="evidence-category"></select>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group">
+                  <label class="form-label" for="evidence-publisher">Source Publisher / Title</label>
+                  <input class="text-input" type="text" id="evidence-publisher" placeholder="Optional publisher/title" />
+                </div>
+
+                <div class="form-group">
+                  <label class="form-label" for="evidence-url">Source URL (Optional)</label>
+                  <input class="text-input" type="text" id="evidence-url" placeholder="https://..." />
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label class="form-label" for="evidence-remarks">Study Remarks / Context (Optional)</label>
+                <textarea class="textarea-input" id="evidence-remarks" rows="2" placeholder="Key connection, outline target, or notes..."></textarea>
+              </div>
             </div>
-
-            <div class="form-group">
-              <label class="form-label" for="evidence-publisher">Source Publisher / Title</label>
-              <input class="text-input" type="text" id="evidence-publisher" required />
-            </div>
-
-            <div class="form-group">
-              <label class="form-label" for="evidence-url">Source Web URL</label>
-              <input class="text-input" type="url" id="evidence-url" required />
-            </div>
-
-            <div class="form-group">
-              <label class="form-label" for="evidence-remarks">Study Remarks / Explanatory Context (Optional)</label>
-              <textarea class="textarea-input" id="evidence-remarks" rows="2" placeholder="e.g. key connection, questions, outline target..."></textarea>
-            </div>
-
           </div>
 
           <div class="modal-footer">
+            <button class="btn btn-cancel" id="copy-preview-btn" type="button" style="display:none;">Copy Card</button>
             <button class="btn btn-cancel" id="close-modal-btn" type="button">Cancel</button>
             <button class="btn btn-submit" id="submit-capture-btn" type="submit">
               <span class="btn-icon">${sparklesIcon}</span>
@@ -295,153 +363,210 @@
 
     shadow.appendChild(backdrop);
 
-    // 5. Fill fields with payload
+    // 5. Populate category dropdown safely via DOM APIs
+    const categorySelect = shadow.getElementById("evidence-category");
+    const autoOpt = document.createElement("option");
+    autoOpt.value = "";
+    autoOpt.textContent = "Auto-Detect Best Fit (Gemini AI)";
+    categorySelect.appendChild(autoOpt);
+    for (const cat of PREDEFINED_CATEGORIES) {
+      const opt = document.createElement("option");
+      opt.value = cat;
+      opt.textContent = cat;
+      categorySelect.appendChild(opt);
+    }
+
     const textInput = shadow.getElementById("evidence-text");
     const publisherInput = shadow.getElementById("evidence-publisher");
     const urlInput = shadow.getElementById("evidence-url");
     const remarksInput = shadow.getElementById("evidence-remarks");
+    const fieldsContainer = shadow.getElementById("form-fields-container");
+    const previewBox = shadow.getElementById("card-preview-box");
+    const copyPreviewBtn = shadow.getElementById("copy-preview-btn");
+    const closeBtn = shadow.getElementById("close-modal-btn");
+    const submitBtn = shadow.getElementById("submit-capture-btn");
+    const statusBanner = shadow.getElementById("status-display-banner");
 
-    textInput.value = selectionText;
+    textInput.value = selectionText || "";
     publisherInput.value = pageTitle || "";
-    urlInput.value = pageUrl || "";
+    // Only prefill HTTP/HTTPS URLs; leave local file:// paths blank so we don't attach broken file links
+    urlInput.value = pageUrl && (pageUrl.startsWith("http://") || pageUrl.startsWith("https://"))
+      ? pageUrl
+      : "";
 
-    // 6. Transition in (trigger browser layout first)
+    let isBusy = false;
+    let lastFormattedText = "";
+
     requestAnimationFrame(() => {
       backdrop.classList.add("show");
+      textInput.focus();
     });
 
-    // 7. Define Close modal logic
-    const closeModal = function() {
+    const closeModal = function () {
+      if (isBusy) return;
+      document.removeEventListener("keydown", escListener);
       backdrop.classList.remove("show");
       setTimeout(() => {
         root.remove();
-      }, 250);
+      }, 220);
     };
 
-    // Event listeners
-    backdrop.addEventListener("click", function(e) {
-      if (e.target === backdrop) {
-        closeModal();
-      }
-    });
-
-    shadow.getElementById("close-modal-x").addEventListener("click", closeModal);
-    shadow.getElementById("close-modal-btn").addEventListener("click", closeModal);
-
-    // Escape Key listener
-    const escListener = function(e) {
-      if (e.key === "Escape") {
-        document.removeEventListener("keydown", escListener);
+    const escListener = function (e) {
+      if (e.key === "Escape" && !isBusy) {
         closeModal();
       }
     };
     document.addEventListener("keydown", escListener);
 
-    // Form submission
-    const form = shadow.getElementById("capture-inline-form");
-    const submitBtn = shadow.getElementById("submit-capture-btn");
-    const statusBanner = shadow.getElementById("status-display-banner");
+    backdrop.addEventListener("click", function (e) {
+      if (e.target === backdrop && !isBusy) {
+        closeModal();
+      }
+    });
 
-    form.addEventListener("submit", function(e) {
-      e.preventDefault();
+    shadow.getElementById("close-modal-x").addEventListener("click", closeModal);
+    closeBtn.addEventListener("click", closeModal);
 
-      // Disable inputs
-      textInput.disabled = true;
-      publisherInput.disabled = true;
-      urlInput.disabled = true;
-      remarksInput.disabled = true;
-      submitBtn.disabled = true;
-      shadow.getElementById("close-modal-btn").disabled = true;
-
-      // Update button visual to spinner state
-      submitBtn.querySelector(".btn-icon").innerHTML = `<div class="spinner"></div>`;
-      submitBtn.querySelector(".btn-text").textContent = "Structuring & Syncing...";
-
-      // Clear previous banner state
-      statusBanner.style.display = "none";
-      statusBanner.className = "status-banner";
-
-      // Message background worker to route the API POST
-      chrome.runtime.sendMessage({
-        action: "SUBMIT_CAPTURE",
-        payload: {
-          text: textInput.value,
-          sourceTitle: publisherInput.value,
-          sourceUrl: urlInput.value,
-          context: remarksInput.value
-        }
-      }, function(response) {
-        if (chrome.runtime.lastError) {
-          showError(`Extension communication failure: ${chrome.runtime.lastError.message}`);
-          return;
-        }
-
-        if (response && response.success) {
-          showSuccess(response.data);
-        } else {
-          showError(response ? response.error : "Failed to establish server connection. Verify your target URL in Settings.");
-        }
+    copyPreviewBtn.addEventListener("click", function () {
+      if (!lastFormattedText) return;
+      navigator.clipboard.writeText(lastFormattedText).then(() => {
+        copyPreviewBtn.textContent = "Copied!";
+        setTimeout(() => {
+          copyPreviewBtn.textContent = "Copy Card";
+        }, 1800);
       });
     });
 
-    function showError(errText) {
-      // Re-enable input controls
-      textInput.disabled = false;
-      publisherInput.disabled = false;
-      urlInput.disabled = false;
-      remarksInput.disabled = false;
-      submitBtn.disabled = false;
-      shadow.getElementById("close-modal-btn").disabled = false;
+    // Safe XSS-proof status banner renderer using textContent only
+    function renderBanner(kind, titleText, detailText) {
+      statusBanner.textContent = "";
+      statusBanner.className = `status-banner ${kind}`;
+      statusBanner.style.display = "flex";
 
-      // Reset button layout
+      const iconWrap = document.createElement("span");
+      iconWrap.className = "banner-icon";
+      iconWrap.textContent = kind === "error" ? "!" : kind === "warning" ? "⚠" : "✓";
+
+      const textWrap = document.createElement("div");
+      const titleEl = document.createElement("span");
+      titleEl.className = "banner-title";
+      titleEl.textContent = titleText;
+
+      const detailEl = document.createElement("span");
+      detailEl.className = "banner-detail";
+      detailEl.textContent = detailText;
+
+      textWrap.appendChild(titleEl);
+      textWrap.appendChild(detailEl);
+      statusBanner.appendChild(iconWrap);
+      statusBanner.appendChild(textWrap);
+    }
+
+    function setInputsDisabled(disabled) {
+      textInput.disabled = disabled;
+      categorySelect.disabled = disabled;
+      publisherInput.disabled = disabled;
+      urlInput.disabled = disabled;
+      remarksInput.disabled = disabled;
+      submitBtn.disabled = disabled;
+      closeBtn.disabled = disabled;
+    }
+
+    const form = shadow.getElementById("capture-inline-form");
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      if (isBusy) return;
+      isBusy = true;
+
+      setInputsDisabled(true);
+      submitBtn.querySelector(".btn-icon").innerHTML = `<div class="spinner"></div>`;
+      submitBtn.querySelector(".btn-text").textContent = "Structuring & Syncing...";
+      statusBanner.style.display = "none";
+
+      chrome.runtime.sendMessage(
+        {
+          action: "SUBMIT_CAPTURE",
+          payload: {
+            text: textInput.value,
+            sourceTitle: publisherInput.value.trim(),
+            sourceUrl: urlInput.value.trim(),
+            context: remarksInput.value.trim(),
+            forcedCategory: categorySelect.value || undefined
+          }
+        },
+        function (response) {
+          isBusy = false;
+          if (chrome.runtime.lastError) {
+            showError(`Extension communication failure: ${chrome.runtime.lastError.message}`);
+            return;
+          }
+
+          if (response && response.success) {
+            showSuccess(response.data);
+          } else {
+            showError(
+              response && response.error
+                ? response.error
+                : "Failed to reach Ledger server. Verify Domain URL and Access Token in the extension popup."
+            );
+          }
+        }
+      );
+    });
+
+    function showError(errText) {
+      setInputsDisabled(false);
       submitBtn.querySelector(".btn-icon").innerHTML = sparklesIcon;
       submitBtn.querySelector(".btn-text").textContent = "Structure & Sync";
-
-      // Show banner error
-      statusBanner.className = "status-banner error";
-      statusBanner.innerHTML = `
-        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="shrink: 0; margin-top: 1.5px;"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg>
-        <div>
-          <span style="font-weight: 700;">Submission Error:</span>
-          <span style="margin-top: 2px; font-size: 11.5px; opacity: 0.95; display: block;">${errText}</span>
-        </div>
-      `;
+      renderBanner("error", "Submission Error", String(errText));
     }
 
     function showSuccess(data) {
-      // Show success layout on button
-      submitBtn.querySelector(".btn-icon").innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
-      submitBtn.querySelector(".btn-text").textContent = "Captured & Synced!";
-      submitBtn.style.background = "linear-gradient(135deg, #059669 0%, #047857 100%)";
-      submitBtn.style.boxShadow = "0 4px 12px rgba(5, 150, 105, 0.2)";
+      const result = (data && data.result) || {};
+      const categoriesList = Array.isArray(result.categories) ? result.categories : [];
+      const syncMeta = Array.isArray(result.syncMeta) ? result.syncMeta : [];
+      lastFormattedText = result.formattedText || "";
 
-      // Setup success message details
-      const categoriesList = data.result?.categories || [];
-      const syncMeta = data.result?.syncMeta || [];
-      
-      let syncText = "";
-      if (syncMeta.length > 0) {
-        const successes = syncMeta.filter(s => s.status === "success").map(s => s.category);
-        const fails = syncMeta.filter(s => s.status === "failed");
-        if (successes.length > 0) syncText += ` Synced to Google Doc: ${successes.join(", ")}.`;
-        if (fails.length > 0) {
-          const reasons = fails.map(f => f.details || f.category).join("; ");
-          syncText += ` [Sync error: ${reasons}]`;
-        }
+      const successes = syncMeta.filter((s) => s.status === "success");
+      const fails = syncMeta.filter((s) => s.status === "failed");
+
+      let detailParts = [];
+      if (categoriesList.length > 0) {
+        detailParts.push(`Category: ${categoriesList.join(", ")}.`);
+      }
+      if (successes.length > 0) {
+        const tabs = successes
+          .map((s) => s.matchedTabTitle || s.category)
+          .join(", ");
+        const usedFallback = successes.some((s) => s.fallbackUsed);
+        detailParts.push(
+          usedFallback
+            ? `Synced to fallback tab: ${tabs}.`
+            : `Synced to Google Doc tab: ${tabs}.`
+        );
+      }
+      if (fails.length > 0) {
+        const reasons = fails.map((f) => f.details || f.category).join("; ");
+        detailParts.push(`Google Docs sync error: ${reasons}`);
       }
 
-      // Show success banner
-      statusBanner.className = "status-banner success";
-      statusBanner.innerHTML = `
-        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="shrink: 0; margin-top: 1px;"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>
-        <div>
-          <span style="font-weight: 700;">Success!</span>
-          <span style="margin-top: 2px; font-size: 11.5px; opacity: 0.95; display: block;">Digitized into categories: <strong>${categoriesList.join(", ")}</strong>.${syncText}</span>
-        </div>
-      `;
+      if (fails.length > 0) {
+        renderBanner("warning", "Structured (Google Docs Sync Failed)", detailParts.join(" "));
+      } else {
+        renderBanner("success", "Captured & Synced!", detailParts.join(" "));
+      }
 
-      // Auto close after 2.5 seconds
-      setTimeout(closeModal, 2500);
+      // Show generated card preview cleanly
+      if (lastFormattedText) {
+        previewBox.textContent = lastFormattedText;
+        previewBox.classList.add("visible");
+        fieldsContainer.style.display = "none";
+        copyPreviewBtn.style.display = "inline-flex";
+      }
+
+      closeBtn.disabled = false;
+      closeBtn.textContent = "Done";
+      submitBtn.style.display = "none";
     }
   };
 })();

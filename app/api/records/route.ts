@@ -1,50 +1,50 @@
 import { NextRequest, NextResponse } from "next/server";
-import { kv, isKvConfigured } from "@/lib/kv";
+import { isAuthEnforced, requireApiAuth } from "@/lib/auth";
+import { PREDEFINED_CATEGORIES } from "@/lib/constants";
+import { deleteRecord, isKvConfigured, listRecords, updateRecord } from "@/lib/kv";
 
-// Disable static rendering for this API route
 export const dynamic = "force-dynamic";
 
+function resolveDocId(req: NextRequest, bodyDocId?: string): string {
+  const { searchParams } = new URL(req.url);
+  const candidate = bodyDocId || searchParams.get("docId") || process.env.GOOGLE_DOC_ID || "";
+  return candidate.trim();
+}
+
 export async function GET(req: NextRequest) {
+  const authError = requireApiAuth(req);
+  if (authError) return authError;
+
   try {
-    const { searchParams } = new URL(req.url);
-    let docId = searchParams.get("docId");
+    const docId = resolveDocId(req);
 
-    if (!docId || !docId.trim()) {
-      // Fallback to the environment variable set on Vercel
-      docId = process.env.GOOGLE_DOC_ID || "";
-    }
-
-    if (!docId || !docId.trim()) {
-      // If still missing, return a status indicating KV/DB is not active/configured for a target doc
-      return NextResponse.json({ 
-        success: true, 
-        records: [], 
+    if (!docId) {
+      return NextResponse.json({
+        success: true,
+        records: [],
         isCloud: false,
-        message: "No Google Doc ID provided in parameters or env variables."
+        authEnforced: isAuthEnforced(),
+        message: "No Google Doc ID configured yet.",
       });
     }
 
     if (!isKvConfigured) {
-      const envKeys = Object.keys(process.env).filter(key => 
-        key.includes("REDIS") || key.includes("KV") || key.includes("STORAGE") || key.includes("DOC")
-      );
-      // Return a status indicating KV is not configured, so the frontend knows to use local storage
-      return NextResponse.json({ 
-        success: true, 
-        records: [], 
+      return NextResponse.json({
+        success: true,
+        records: [],
         isCloud: false,
-        envKeys,
-        message: "Vercel KV/Redis is not configured. Falling back to local storage."
+        authEnforced: isAuthEnforced(),
+        message: "Redis is not configured on this server. Using local browser storage.",
       });
     }
 
-    const key = `factbook:records:${docId.trim()}`;
-    const records = await kv.get(key);
+    const records = await listRecords(docId);
 
     return NextResponse.json({
       success: true,
-      records: records || [],
-      isCloud: true
+      records,
+      isCloud: true,
+      authEnforced: isAuthEnforced(),
     });
   } catch (error: any) {
     console.error("Error fetching cloud records:", error);
@@ -55,38 +55,101 @@ export async function GET(req: NextRequest) {
   }
 }
 
-export async function DELETE(req: NextRequest) {
+export async function PATCH(req: NextRequest) {
+  const authError = requireApiAuth(req);
+  if (authError) return authError;
+
   try {
-    const { searchParams } = new URL(req.url);
-    let docId = searchParams.get("docId");
-    const recordId = searchParams.get("id");
+    const body = await req.json();
+    const recordId = typeof body?.id === "string" ? body.id.trim() : "";
+    const docId = resolveDocId(req, typeof body?.docId === "string" ? body.docId : undefined);
 
-    if (!recordId || !recordId.trim()) {
-      return NextResponse.json({ error: "Missing id parameter" }, { status: 400 });
+    if (!recordId) {
+      return NextResponse.json({ error: "Missing record id" }, { status: 400 });
     }
-
-    if (!docId || !docId.trim()) {
-      docId = process.env.GOOGLE_DOC_ID || "";
+    if (!docId) {
+      return NextResponse.json(
+        { error: "Missing docId parameter and fallback GOOGLE_DOC_ID" },
+        { status: 400 }
+      );
     }
-
-    if (!docId || !docId.trim()) {
-      return NextResponse.json({ error: "Missing docId parameter and fallback GOOGLE_DOC_ID" }, { status: 400 });
-    }
-
     if (!isKvConfigured) {
-      return NextResponse.json({ error: "Vercel KV/Redis is not configured on this server." }, { status: 501 });
+      return NextResponse.json(
+        { error: "Redis is not configured on this server." },
+        { status: 501 }
+      );
     }
 
-    const key = `factbook:records:${docId.trim()}`;
-    const records = (await kv.get<any[]>(key)) || [];
-    
-    const updatedRecords = records.filter((rec: any) => rec.id !== recordId);
-    
-    await kv.set(key, updatedRecords);
+    const patch: Record<string, any> = {};
+    if (typeof body.formattedText === "string" && body.formattedText.trim()) {
+      patch.formattedText = body.formattedText.trim();
+    }
+    if (Array.isArray(body.categories)) {
+      const valid = body.categories.filter((c: unknown) =>
+        typeof c === "string" && PREDEFINED_CATEGORIES.includes(c)
+      );
+      if (valid.length > 0) {
+        patch.categories = valid.slice(0, 1);
+      }
+    }
+    if (typeof body.sourceTitle === "string") {
+      patch.sourceTitle = body.sourceTitle.trim() || undefined;
+    }
+    if (typeof body.sourceUrl === "string") {
+      patch.sourceUrl = body.sourceUrl.trim() || undefined;
+    }
+    if (typeof body.context === "string") {
+      patch.context = body.context.trim() || undefined;
+    }
+
+    const updated = await updateRecord(docId, recordId, patch);
+    if (!updated) {
+      return NextResponse.json({ error: "Record not found" }, { status: 404 });
+    }
 
     return NextResponse.json({
       success: true,
-      records: updatedRecords
+      record: updated,
+    });
+  } catch (error: any) {
+    console.error("Error updating cloud record:", error);
+    return NextResponse.json(
+      { error: error?.message || "Failed to update cloud record." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  const authError = requireApiAuth(req);
+  if (authError) return authError;
+
+  try {
+    const { searchParams } = new URL(req.url);
+    const recordId = (searchParams.get("id") || "").trim();
+    const docId = resolveDocId(req);
+
+    if (!recordId) {
+      return NextResponse.json({ error: "Missing id parameter" }, { status: 400 });
+    }
+    if (!docId) {
+      return NextResponse.json(
+        { error: "Missing docId parameter and fallback GOOGLE_DOC_ID" },
+        { status: 400 }
+      );
+    }
+    if (!isKvConfigured) {
+      return NextResponse.json(
+        { error: "Redis is not configured on this server." },
+        { status: 501 }
+      );
+    }
+
+    const deleted = await deleteRecord(docId, recordId);
+
+    return NextResponse.json({
+      success: true,
+      deleted,
     });
   } catch (error: any) {
     console.error("Error deleting cloud record:", error);

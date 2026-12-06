@@ -11,6 +11,10 @@ export const metadata = {
   title: "Scholarly Synthesis Ledger",
   description: "Intelligent research workspace with advanced evidence categorization and direct document synchronization.",
   manifest: "/manifest.json",
+  icons: {
+    icon: "/icons/icon-192.png",
+    apple: "/icons/icon-192.png",
+  },
 };
 
 export default function RootLayout({

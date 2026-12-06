@@ -1,51 +1,53 @@
-// Helper to display visual alert banners
 function showBanner(message, type) {
   const banner = document.getElementById("status-banner");
   banner.textContent = message;
   banner.className = `alert ${type}`;
   banner.style.display = "flex";
-  
-  // Fade out banner after 4 seconds
+
   setTimeout(() => {
     banner.style.display = "none";
-  }, 4000);
+  }, 4200);
 }
 
-// Load current configuration from extension storage on mount
 document.addEventListener("DOMContentLoaded", () => {
-  chrome.storage.local.get(["ledgerUrl", "fb_sa"], (result) => {
-    const urlInput = document.getElementById("ledger-url-input");
-    urlInput.value = result.ledgerUrl || "https://factbook-orcin.vercel.app";
-    if (result.fb_sa) {
-      showBanner("Using custom synced credentials", "info");
-    } else {
-      showBanner("Using Vercel server environment variables", "info");
-    }
+  chrome.storage.local.get(["ledgerUrl", "fb_token", "fb_sa"], (result) => {
+    document.getElementById("ledger-url-input").value =
+      result.ledgerUrl || "https://factbook-orcin.vercel.app";
+    document.getElementById("access-token-input").value = result.fb_token || "";
+
+    const tokenNote = result.fb_token ? "Access token active" : "No access token set";
+    const modeNote = result.fb_sa ? "custom client overrides" : "Vercel server defaults";
+    showBanner(`${tokenNote} • Using ${modeNote}`, "info");
   });
 });
 
-// Manual Save Handler
-document.getElementById("save-url-btn").addEventListener("click", () => {
+document.getElementById("save-config-btn").addEventListener("click", () => {
   const urlInput = document.getElementById("ledger-url-input").value.trim();
+  const tokenInput = document.getElementById("access-token-input").value.trim();
+
   if (!urlInput) {
     showBanner("Domain URL cannot be empty.", "error");
     return;
   }
-  
+
   try {
-    // Validate syntax
     new URL(urlInput);
-  } catch (e) {
-    showBanner("Please enter a valid URL (e.g. http://localhost:3000).", "error");
+  } catch {
+    showBanner("Please enter a valid URL (e.g. https://your-app.vercel.app).", "error");
     return;
   }
 
-  chrome.storage.local.set({ ledgerUrl: urlInput }, () => {
-    showBanner("Target Ledger domain saved successfully!", "success");
-  });
+  chrome.storage.local.set(
+    {
+      ledgerUrl: urlInput.replace(/\/$/, ""),
+      fb_token: tokenInput
+    },
+    () => {
+      showBanner("Connection config & token saved!", "success");
+    }
+  );
 });
 
-// Sync from Web Page LocalStorage
 document.getElementById("sync-credentials-btn").addEventListener("click", () => {
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
     const activeTab = tabs[0];
@@ -54,49 +56,56 @@ document.getElementById("sync-credentials-btn").addEventListener("click", () => 
       return;
     }
 
-    // Run scraping inside the tab context
-    chrome.scripting.executeScript({
-      target: { tabId: activeTab.id },
-      func: () => {
-        return {
+    chrome.scripting.executeScript(
+      {
+        target: { tabId: activeTab.id },
+        func: () => ({
           origin: window.location.origin,
+          fb_token: localStorage.getItem("fb_token"),
           fb_keys: localStorage.getItem("fb_keys"),
           fb_doc_id: localStorage.getItem("fb_doc_id"),
           fb_sa: localStorage.getItem("fb_sa"),
           fb_prompt: localStorage.getItem("fb_prompt"),
           fb_model: localStorage.getItem("fb_model")
-        };
-      }
-    }, (results) => {
-      if (chrome.runtime.lastError || !results || !results[0]) {
-        showBanner("Authentication sync failed. Are you on your Ledger page?", "error");
-        return;
-      }
+        })
+      },
+      (results) => {
+        if (chrome.runtime.lastError || !results || !results[0]) {
+          showBanner("Sync failed. Open your Scholar's Ledger Settings tab first.", "error");
+          return;
+        }
 
-      const data = results[0].result;
-      if (data && (data.fb_keys || data.fb_doc_id || data.fb_sa || data.fb_model)) {
-        // Persist to extension local storage
-        chrome.storage.local.set({
-          ledgerUrl: data.origin,
-          fb_keys: data.fb_keys || "",
-          fb_doc_id: data.fb_doc_id || "",
-          fb_sa: data.fb_sa || "",
-          fb_prompt: data.fb_prompt || "",
-          fb_model: data.fb_model || "gemini-3.5-flash"
-        }, () => {
-          document.getElementById("ledger-url-input").value = data.origin;
-          showBanner("Synced credentials & domain URL successfully!", "success");
-        });
-      } else {
-        showBanner("No ledger credentials found on this page. Navigate to your Ledger settings tab first.", "error");
+        const data = results[0].result;
+        if (
+          data &&
+          (data.fb_token || data.fb_keys || data.fb_doc_id || data.fb_sa || data.fb_model)
+        ) {
+          chrome.storage.local.set(
+            {
+              ledgerUrl: data.origin,
+              fb_token: data.fb_token || "",
+              fb_keys: data.fb_keys || "",
+              fb_doc_id: data.fb_doc_id || "",
+              fb_sa: data.fb_sa || "",
+              fb_prompt: data.fb_prompt || "",
+              fb_model: data.fb_model || "gemini-3.5-flash"
+            },
+            () => {
+              document.getElementById("ledger-url-input").value = data.origin;
+              document.getElementById("access-token-input").value = data.fb_token || "";
+              showBanner("Synced domain, token & settings successfully!", "success");
+            }
+          );
+        } else {
+          showBanner("No saved settings found on this tab. Save your config on Settings first.", "error");
+        }
       }
-    });
+    );
   });
 });
 
-// Clear credentials to fall back directly to Vercel environment variables
 document.getElementById("clear-credentials-btn").addEventListener("click", () => {
   chrome.storage.local.remove(["fb_keys", "fb_doc_id", "fb_sa", "fb_prompt", "fb_model"], () => {
-    showBanner("Cleared! Extension will now use Vercel server environment variables.", "success");
+    showBanner("Cleared client overrides! Using Vercel server defaults (Access Token kept).", "success");
   });
 });

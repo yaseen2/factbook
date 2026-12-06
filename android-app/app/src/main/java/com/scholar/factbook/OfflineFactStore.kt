@@ -11,7 +11,8 @@ data class OfflineFact(
     val sourceUrl: String,
     val sourceTitle: String,
     val context: String,
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val forcedCategory: String? = null
 )
 
 class OfflineFactStore(context: Context) {
@@ -44,8 +45,10 @@ class OfflineFactStore(context: Context) {
     @Synchronized
     fun addFact(fact: OfflineFact) {
         val current = getFacts().toMutableList()
-        current.add(fact)
-        saveFacts(current)
+        if (current.none { it.id == fact.id }) {
+            current.add(fact)
+            saveFacts(current)
+        }
     }
 
     @Synchronized

@@ -9,4 +9,7 @@ coverage/
 *service_account*.json
 *credentials*.json
 *secret*.json
+*-????????????.json
+liquid-alloy-*.json
+
 

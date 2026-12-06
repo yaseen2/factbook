@@ -1,7 +1,7 @@
 {
   "name": "Factbook Capturer",
   "short_name": "Factbook",
-  "description": "Capture, process, and synochronize academic CSS facts with Google Docs.",
+  "description": "Capture, process, and synchronize academic CSS facts with Google Docs.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#09090b",
@@ -9,14 +9,16 @@
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "https://picsum.photos/seed/factbook192/192/192",
+      "src": "/icons/icon-192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any maskable"
     },
     {
-      "src": "https://picsum.photos/seed/factbook512/512/512",
+      "src": "/icons/icon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any maskable"
     }
   ],
   "share_target": {

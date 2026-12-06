@@ -3,7 +3,9 @@ package com.scholar.factbook
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -26,55 +28,46 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.google.gson.JsonObject
-import kotlinx.coroutines.CoroutineScope
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import android.net.Network
-import android.net.NetworkRequest
-import okhttp3.RequestBody.Companion.toRequestBody
-import java.io.IOException
-import java.util.regex.Pattern
-import java.util.concurrent.TimeUnit
+import java.util.UUID
 
 class ShareActivity : ComponentActivity() {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(60, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
-        .build()
     private val isOnlineState = mutableStateOf(false)
+    private val isSubmittingState = mutableStateOf(false)
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Load saved Vercel URL from SharedPreferences
-        val sharedPref = getSharedPreferences("factbook_prefs", Context.MODE_PRIVATE)
-        val savedVercelUrl = sharedPref.getString("vercel_url", "") ?: ""
+        val sharedPref = getSharedPreferences(FactbookApiClient.PREFS_NAME, Context.MODE_PRIVATE)
+        val savedVercelUrl = sharedPref.getString(FactbookApiClient.KEY_VERCEL_URL, "") ?: ""
+        val savedAccessToken = sharedPref.getString(FactbookApiClient.KEY_ACCESS_TOKEN, "") ?: ""
 
-        if (savedVercelUrl.isEmpty()) {
-            Toast.makeText(this, "Please open the main app first to configure your workspace endpoint", Toast.LENGTH_LONG).show()
+        if (savedVercelUrl.isBlank()) {
+            Toast.makeText(
+                this,
+                "Please open Factbook Capturer first to configure your workspace endpoint.",
+                Toast.LENGTH_LONG
+            ).show()
             finish()
             return
         }
 
-        // Parse shared intent data
         var sharedText = ""
         var sharedUrl = ""
         var sharedTitle = ""
 
         if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
             val incomingText = intent.getStringExtra(Intent.EXTRA_TEXT) ?: ""
+            val incomingSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: ""
             if (incomingText.isNotEmpty()) {
-                val parsed = extractUrlAndText(incomingText)
+                val parsed = FactbookApiClient.extractUrlAndText(incomingText)
                 sharedText = parsed.first
                 sharedUrl = parsed.second
-                sharedTitle = intent.getStringExtra(Intent.EXTRA_SUBJECT) ?: ""
+                sharedTitle = incomingSubject
             }
         }
 
@@ -85,20 +78,37 @@ class ShareActivity : ComponentActivity() {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        // Clicking background dims the screen and cancels capture
-                        .clickable { finish() }
+                        .clickable {
+                            // Never cancel mid-upload when tapping outside the card
+                            if (!isSubmittingState.value) {
+                                finish()
+                            }
+                        }
                         .padding(16.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     ShareScreen(
                         isOnline = isOnlineState.value,
+                        isSubmitting = isSubmittingState.value,
                         initialText = sharedText,
                         initialUrl = sharedUrl,
                         initialTitle = sharedTitle,
-                        onSubmit = { text, sourceUrl, sourceTitle, contextRemarks ->
-                            submitCapture(savedVercelUrl, text, sourceUrl, sourceTitle, contextRemarks)
+                        onSubmit = { text, sourceUrl, sourceTitle, contextRemarks, forcedCategory ->
+                            submitCapture(
+                                vercelUrl = savedVercelUrl,
+                                accessToken = savedAccessToken,
+                                text = text,
+                                sourceUrl = sourceUrl,
+                                sourceTitle = sourceTitle,
+                                contextRemarks = contextRemarks,
+                                forcedCategory = forcedCategory
+                            )
                         },
-                        onCancel = { finish() }
+                        onCancel = {
+                            if (!isSubmittingState.value) {
+                                finish()
+                            }
+                        }
                     )
                 }
             }
@@ -120,25 +130,20 @@ class ShareActivity : ComponentActivity() {
 
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                runOnUiThread {
-                    isOnlineState.value = true
-                }
+                runOnUiThread { isOnlineState.value = true }
             }
 
             override fun onLost(network: Network) {
-                runOnUiThread {
-                    isOnlineState.value = isNetworkAvailable()
-                }
+                runOnUiThread { isOnlineState.value = isNetworkAvailable() }
             }
 
             override fun onCapabilitiesChanged(
                 network: Network,
                 networkCapabilities: NetworkCapabilities
             ) {
-                val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                runOnUiThread {
-                    isOnlineState.value = hasInternet
-                }
+                val hasInternet =
+                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                runOnUiThread { isOnlineState.value = hasInternet }
             }
         }
 
@@ -165,111 +170,72 @@ class ShareActivity : ComponentActivity() {
         val connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val network = connectivityManager.activeNetwork ?: return false
         val activeNetwork = connectivityManager.getNetworkCapabilities(network) ?: return false
-        return when {
-            activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> true
-            activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> true
-            activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> true
-            else -> false
-        }
+        return activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+            activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
-    private fun getErrorMessage(responseBody: String?): String {
-        if (responseBody.isNullOrEmpty()) return "Server error (empty response)"
-        return try {
-            val json = com.google.gson.JsonParser.parseString(responseBody).asJsonObject
-            if (json.has("error")) {
-                json.get("error").asString
-            } else {
-                responseBody
-            }
-        } catch (e: Exception) {
-            responseBody
-        }
-    }
-
-    private fun saveOffline(
-        factId: String,
-        text: String,
-        sourceUrl: String,
-        sourceTitle: String,
-        contextRemarks: String
-    ) {
-        val store = OfflineFactStore(this)
-        val offlineFact = OfflineFact(
-            id = factId,
-            text = text,
-            sourceUrl = sourceUrl,
-            sourceTitle = sourceTitle,
-            context = contextRemarks
-        )
-        store.addFact(offlineFact)
-        Toast.makeText(this, "Network Offline. Saved to local queue!", Toast.LENGTH_LONG).show()
+    private fun saveOfflineAndFinish(fact: OfflineFact, reasonToast: String) {
+        OfflineFactStore(this).addFact(fact)
+        SyncQueueWorker.enqueue(this)
+        Toast.makeText(this, reasonToast, Toast.LENGTH_LONG).show()
+        isSubmittingState.value = false
         finish()
-    }
-
-    private fun extractUrlAndText(text: String): Pair<String, String> {
-        val urlRegex = "https?://[a-zA-Z0-9\\-._~:/?#\\[\\]@!$&'()*+,;=]+"
-        val pattern = Pattern.compile(urlRegex)
-        val matcher = pattern.matcher(text)
-        if (matcher.find()) {
-            val url = matcher.group()
-            val cleanText = text.replace(url, "").trim()
-            return Pair(cleanText, url)
-        }
-        return Pair(text, "")
     }
 
     private fun submitCapture(
         vercelUrl: String,
+        accessToken: String,
         text: String,
         sourceUrl: String,
         sourceTitle: String,
-        contextRemarks: String
+        contextRemarks: String,
+        forcedCategory: String
     ) {
-        val factId = System.currentTimeMillis().toString()
+        if (isSubmittingState.value) return
+        isSubmittingState.value = true
+
+        val fact = OfflineFact(
+            id = UUID.randomUUID().toString(),
+            text = text.trim(),
+            sourceUrl = sourceUrl.trim(),
+            sourceTitle = sourceTitle.trim(),
+            context = contextRemarks.trim(),
+            forcedCategory = forcedCategory.takeIf { it.isNotBlank() }
+        )
 
         if (!isNetworkAvailable()) {
-            saveOffline(factId, text, sourceUrl, sourceTitle, contextRemarks)
+            saveOfflineAndFinish(fact, "Offline: Saved to auto-sync queue!")
             return
         }
 
-        val cleanUrl = vercelUrl.trim().removeSuffix("/")
-        val endpoint = "$cleanUrl/api/capture"
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                FactbookApiClient.submitCapture(vercelUrl, accessToken, fact)
+            }
 
-        val json = JsonObject().apply {
-            addProperty("id", factId) // Add ID for server-side deduplication check
-            addProperty("text", text)
-            if (sourceUrl.isNotEmpty()) addProperty("sourceUrl", sourceUrl)
-            if (sourceTitle.isNotEmpty()) addProperty("sourceTitle", sourceTitle)
-            if (contextRemarks.isNotEmpty()) addProperty("context", contextRemarks)
-        }
-
-        val requestBody = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-        val request = Request.Builder()
-            .url(endpoint)
-            .post(requestBody)
-            .build()
-
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val response = client.newCall(request).execute()
-                val responseBody = response.body?.string()
-
-                withContext(Dispatchers.Main) {
-                    if (response.isSuccessful) {
-                        Toast.makeText(this@ShareActivity, "Evidence Synchronized Successfully!", Toast.LENGTH_LONG).show()
-                        finish() // Close overlay activity on success
-                    } else {
-                        val serverError = getErrorMessage(responseBody)
-                        Toast.makeText(this@ShareActivity, "Sync error: $serverError. Saved to queue.", Toast.LENGTH_LONG).show()
-                        saveOffline(factId, text, sourceUrl, sourceTitle, contextRemarks)
-                    }
-                }
-            } catch (e: IOException) {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(this@ShareActivity, "Network error. Saved to local queue.", Toast.LENGTH_LONG).show()
-                    saveOffline(factId, text, sourceUrl, sourceTitle, contextRemarks)
-                }
+            if (result.ok) {
+                val targetLabel = result.matchedTab ?: result.category ?: "Google Docs"
+                val suffix = if (result.fallbackUsed) " (fallback tab)" else ""
+                Toast.makeText(
+                    this@ShareActivity,
+                    "Synced → $targetLabel$suffix",
+                    Toast.LENGTH_LONG
+                ).show()
+                isSubmittingState.value = false
+                finish()
+            } else if (result.authFailed) {
+                isSubmittingState.value = false
+                Toast.makeText(
+                    this@ShareActivity,
+                    "Unauthorized: Update your Access Token in Factbook Settings.",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                saveOfflineAndFinish(
+                    fact,
+                    "Sync error: ${result.errorMessage}. Saved to auto-sync queue."
+                )
             }
         }
     }
@@ -311,21 +277,21 @@ fun ConnectionStatusBadge(isOnline: Boolean) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ShareScreen(
     isOnline: Boolean,
+    isSubmitting: Boolean,
     initialText: String,
     initialUrl: String,
     initialTitle: String,
-    onSubmit: (String, String, String, String) -> Unit,
+    onSubmit: (String, String, String, String, String) -> Unit,
     onCancel: () -> Unit
 ) {
     var textInput by remember { mutableStateOf(initialText) }
     var sourceUrlInput by remember { mutableStateOf(initialUrl) }
     var sourceTitleInput by remember { mutableStateOf(initialTitle) }
     var contextInput by remember { mutableStateOf("") }
-    var isSubmitting by remember { mutableStateOf(false) }
+    var selectedCategory by remember { mutableStateOf("") }
 
     val glassBg = Color(0xF20B0C18)
     val cardBorder = Color(0x33FFFFFF)
@@ -336,10 +302,20 @@ fun ShareScreen(
         colors = listOf(Color(0xFF3B82F6), Color(0xFF8B5CF6))
     )
 
+    val inputColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = Color.White,
+        unfocusedTextColor = Color.White,
+        focusedContainerColor = textInputFieldBg,
+        unfocusedContainerColor = textInputFieldBg,
+        focusedBorderColor = focusedBorderColor,
+        unfocusedBorderColor = Color(0x1AFFFFFF),
+        cursorColor = focusedBorderColor
+    )
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = false, onClick = {}) // Clicking card does not dismiss
+            .clickable(enabled = false, onClick = {})
             .border(1.2.dp, cardBorder, RoundedCornerShape(24.dp)),
         colors = CardDefaults.cardColors(containerColor = glassBg),
         shape = RoundedCornerShape(24.dp)
@@ -348,49 +324,46 @@ fun ShareScreen(
             modifier = Modifier
                 .padding(20.dp)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text(
-                        text = "Quick Evidence Capture",
-                        color = Color.White,
-                        fontWeight = FontWeight.Black,
-                        fontSize = 18.sp,
-                        letterSpacing = (-0.5).sp
-                    )
-                }
-
+                Text(
+                    text = "Quick Evidence Capture",
+                    color = Color.White,
+                    fontWeight = FontWeight.Black,
+                    fontSize = 18.sp,
+                    letterSpacing = (-0.5).sp
+                )
                 ConnectionStatusBadge(isOnline = isOnline)
             }
 
-            // Raw citation text
             OutlinedTextField(
                 value = textInput,
                 onValueChange = { textInput = it },
                 label = { Text("Raw Citation Clipping Text", color = Color(0xFF94A3B8), fontSize = 12.sp) },
+                placeholder = {
+                    if (sourceUrlInput.isNotBlank()) {
+                        Text("Add quote or summary for this shared link...", color = Color(0xFF64748B), fontSize = 12.sp)
+                    }
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 100.dp, max = 180.dp),
                 maxLines = 6,
                 shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    focusedContainerColor = textInputFieldBg,
-                    unfocusedContainerColor = textInputFieldBg,
-                    focusedBorderColor = focusedBorderColor,
-                    unfocusedBorderColor = Color(0x1AFFFFFF),
-                    cursorColor = focusedBorderColor
-                )
+                colors = inputColors
             )
 
-            // Source Title
+            CategoryDropdownField(
+                selectedCategory = selectedCategory,
+                onCategorySelected = { selectedCategory = it },
+                fieldBackground = textInputFieldBg
+            )
+
             OutlinedTextField(
                 value = sourceTitleInput,
                 onValueChange = { sourceTitleInput = it },
@@ -398,37 +371,19 @@ fun ShareScreen(
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    focusedContainerColor = textInputFieldBg,
-                    unfocusedContainerColor = textInputFieldBg,
-                    focusedBorderColor = focusedBorderColor,
-                    unfocusedBorderColor = Color(0x1AFFFFFF),
-                    cursorColor = focusedBorderColor
-                )
+                colors = inputColors
             )
 
-            // Source URL
             OutlinedTextField(
                 value = sourceUrlInput,
                 onValueChange = { sourceUrlInput = it },
-                label = { Text("Source Web URL", color = Color(0xFF94A3B8), fontSize = 12.sp) },
+                label = { Text("Source Web URL (Optional)", color = Color(0xFF94A3B8), fontSize = 12.sp) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    focusedContainerColor = textInputFieldBg,
-                    unfocusedContainerColor = textInputFieldBg,
-                    focusedBorderColor = focusedBorderColor,
-                    unfocusedBorderColor = Color(0x1AFFFFFF),
-                    cursorColor = focusedBorderColor
-                )
+                colors = inputColors
             )
 
-            // Remarks / Tags
             OutlinedTextField(
                 value = contextInput,
                 onValueChange = { contextInput = it },
@@ -436,46 +391,38 @@ fun ShareScreen(
                 modifier = Modifier.fillMaxWidth(),
                 maxLines = 2,
                 shape = RoundedCornerShape(16.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    focusedContainerColor = textInputFieldBg,
-                    unfocusedContainerColor = textInputFieldBg,
-                    focusedBorderColor = focusedBorderColor,
-                    unfocusedBorderColor = Color(0x1AFFFFFF),
-                    cursorColor = focusedBorderColor
-                )
+                colors = inputColors
             )
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(2.dp))
 
-            // Actions Row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Cancel Button
                 OutlinedButton(
                     onClick = onCancel,
+                    enabled = !isSubmitting,
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(16.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = Color.White
-                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                     border = BorderStroke(1.dp, Color(0x33FFFFFF))
                 ) {
                     Text("Cancel", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
 
-                // Submit Button with premium background gradient
                 Button(
                     onClick = {
-                        isSubmitting = true
-                        onSubmit(textInput, sourceUrlInput, sourceTitleInput, contextInput)
+                        onSubmit(
+                            textInput,
+                            sourceUrlInput,
+                            sourceTitleInput,
+                            contextInput,
+                            selectedCategory
+                        )
                     },
-                    enabled = textInput.isNotEmpty() && !isSubmitting,
-                    modifier = Modifier
-                        .weight(2f),
+                    enabled = textInput.isNotBlank() && !isSubmitting,
+                    modifier = Modifier.weight(2f),
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Color.Transparent,
@@ -487,7 +434,8 @@ fun ShareScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .background(
-                                brush = if (textInput.isNotEmpty()) buttonGradient else Brush.horizontalGradient(listOf(Color(0xFF1E1E26), Color(0xFF1E1E26))),
+                                brush = if (textInput.isNotBlank()) buttonGradient
+                                else Brush.horizontalGradient(listOf(Color(0xFF1E1E26), Color(0xFF1E1E26))),
                                 shape = RoundedCornerShape(16.dp)
                             )
                             .padding(vertical = 14.dp),
@@ -501,9 +449,9 @@ fun ShareScreen(
                             )
                         } else {
                             Text(
-                                text = if (isOnline) "Index Evidence" else "Queue Offline",
+                                text = if (isOnline) "Index & Sync" else "Queue Offline",
                                 fontWeight = FontWeight.Bold,
-                                color = if (textInput.isNotEmpty()) Color.White else Color.Gray,
+                                color = if (textInput.isNotBlank()) Color.White else Color.Gray,
                                 fontSize = 13.sp
                             )
                         }

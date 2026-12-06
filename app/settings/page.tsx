@@ -2,162 +2,175 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
-import { 
-  ArrowLeft, 
-  Save, 
-  Eye, 
-  EyeOff, 
-  CheckCircle, 
-  XCircle, 
-  Info, 
-  Sparkles, 
-  FileText, 
-  Chrome
+import {
+  ArrowLeft,
+  Save,
+  Eye,
+  EyeOff,
+  CheckCircle,
+  XCircle,
+  Info,
+  Sparkles,
+  FileText,
+  Chrome,
+  Shield,
+  AlertTriangle,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
+import {
+  AVAILABLE_MODELS,
+  DEFAULT_MODEL,
+  DEFAULT_SYSTEM_PROMPT,
+} from "@/lib/constants";
 
-const DEFAULT_SYSTEM_PROMPT = `You are an elite academic research analyst trained to construct top-tier, authoritative study evidence and logic cards for competitive, postgraduate examinations.
-Your task is to review rough text clips and organize them into precise, structured academic argument formulations.
-
-Analyze the user's provided raw text clipping and optional context. You MUST classify this piece of evidence into exactly 1 category from this selection that represents the single best, most suitable academic fit.
-
-CRITICAL INSTRUCTIONS:
-1. **Simple and Fitting English:** Write in simple, clear, and direct English that fits the academic context. Do not use overly complex sentence structures, flowery phrasing, or verbose language. Use correct academic terms only when they are the standard, most fitting way to refer to a concept (e.g., "fiscal policy," "structural inequality"). Avoid unnecessary, dense, or difficult academic jargon.
-2. **Preserving Original Evidence:** In **THE EVIDENCE** section, preserve the original raw text, phrasing, facts, and structure as intact as possible. Do NOT rewrite the captured evidence or summarize it so much that it reads like a completely new text. Keep the original source sentences recognizable and intact, only fixing minor formatting/typos and weaving the citation/context in smoothly.
-3. **Silent Integration (No Meta-Text):** 
-   - Do NOT mention "CSS", "aspirant", "candidate", "exam preparation", "student", or anything meta-textual referring to the exam or how a candidate might use it in an essay. 
-   - Avoid phrases like "This can be deployed by CSS candidates to argue...", "A student can use this...", or "In CSS essays...".
-   - Instead, write the argument directly and elegantly as an objective academic truth (e.g., "Structural centralization in governance directly inhibits municipal resource mobilization, as seen in South Asian local governances.").
-   - Do NOT invent, exaggerate, or fabricate any facts, statistics, names, authors, or study dates. Only synthesize and refine what is present in the source or context.
-
-Format the 'formattedText' to follow this model EXACTLY, including the double-asterisk formatting:
-📌 [EVIDENCE TYPE] - [Short Theme/Headline]
-
-**THE ARGUMENT:**
-[1-2 sentences of a simple, clear, and fitting academic argument, asserting a strong claim derived from the data. Use direct phrasing and avoid complex or dense jargon.]
-
-**THE EVIDENCE:**
-[1 paragraph containing the original captured evidence preserved as intact as possible, naturally weaving in the key figures, dates, percentages, and source/author citations (e.g., 'According to World Bank reports on South Asia...', 'As argued by political scientist Dr. Malik...') to maximize readability.]`;
+interface TabVerificationResult {
+  documentTitle: string;
+  tabs: string[];
+  categoryMatches: Array<{
+    category: string;
+    matchedTab: string | null;
+    fallbackUsed: boolean;
+  }>;
+}
 
 export default function SettingsPage() {
-  const [model, setModel] = useState("gemini-3.5-flash");
+  const [accessToken, setAccessToken] = useState("");
+  const [model, setModel] = useState(DEFAULT_MODEL);
   const [apiKeys, setApiKeys] = useState("");
   const [docId, setDocId] = useState("");
   const [serviceAccount, setServiceAccount] = useState("");
   const [customPrompt, setCustomPrompt] = useState("");
-  
+
+  const [showToken, setShowToken] = useState(false);
   const [showKeys, setShowKeys] = useState(false);
   const [showSA, setShowSA] = useState(false);
   const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "success" | "error">("idle");
-  const [validationStatus, setValidationStatus] = useState<"idle" | "validating" | "valid" | "invalid">("idle");
+  const [validationStatus, setValidationStatus] = useState<
+    "idle" | "validating" | "valid" | "invalid"
+  >("idle");
   const [validationMsg, setValidationMsg] = useState("");
+  const [verificationData, setVerificationData] = useState<TabVerificationResult | null>(null);
 
-  // Load settings from LocalStorage
   useEffect(() => {
     if (typeof window !== "undefined") {
-      const savedModel = localStorage.getItem("fb_model") || "gemini-3.5-flash";
-      const savedKeys = localStorage.getItem("fb_keys") || "";
-      const savedDocId = localStorage.getItem("fb_doc_id") || "";
-      const savedSA = localStorage.getItem("fb_sa") || "";
-      const savedPrompt = localStorage.getItem("fb_prompt") || "";
-
-      setModel(savedModel);
-      setApiKeys(savedKeys);
-      setDocId(savedDocId);
-      setServiceAccount(savedSA);
-      setCustomPrompt(savedPrompt);
+      setAccessToken(localStorage.getItem("fb_token") || "");
+      setModel(localStorage.getItem("fb_model") || DEFAULT_MODEL);
+      setApiKeys(localStorage.getItem("fb_keys") || "");
+      setDocId(localStorage.getItem("fb_doc_id") || "");
+      setServiceAccount(localStorage.getItem("fb_sa") || "");
+      setCustomPrompt(localStorage.getItem("fb_prompt") || "");
     }
   }, []);
 
   const handleSave = () => {
     setSaveStatus("saving");
     try {
+      localStorage.setItem("fb_token", accessToken.trim());
       localStorage.setItem("fb_model", model);
       localStorage.setItem("fb_keys", apiKeys);
-      localStorage.setItem("fb_doc_id", docId);
+      localStorage.setItem("fb_doc_id", docId.trim());
       localStorage.setItem("fb_sa", serviceAccount);
       localStorage.setItem("fb_prompt", customPrompt);
-      
+
       setSaveStatus("success");
       setTimeout(() => setSaveStatus("idle"), 3000);
-    } catch (e) {
+    } catch {
       setSaveStatus("error");
       setTimeout(() => setSaveStatus("idle"), 3000);
     }
   };
 
   const handleValidateConnection = async () => {
-    if (!docId.trim()) {
-      setValidationStatus("invalid");
-      setValidationMsg("Please insert your Target Google Doc ID first.");
-      return;
-    }
-    if (!serviceAccount.trim()) {
-      setValidationStatus("invalid");
-      setValidationMsg("Please insert your Service Account JSON credentials.");
-      return;
-    }
-
-    try {
-      JSON.parse(serviceAccount);
-    } catch (e) {
-      setValidationStatus("invalid");
-      setValidationMsg("Google credentials input is not valid JSON.");
-      return;
+    if (serviceAccount.trim()) {
+      try {
+        JSON.parse(serviceAccount);
+      } catch {
+        setValidationStatus("invalid");
+        setValidationMsg("Google credentials input is not valid JSON.");
+        setVerificationData(null);
+        return;
+      }
     }
 
     setValidationStatus("validating");
     setValidationMsg("");
+    setVerificationData(null);
 
     try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (accessToken.trim()) {
+        headers["Authorization"] = `Bearer ${accessToken.trim()}`;
+      }
+
       const res = await fetch("/api/capture", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           text: "VERIFY_INTEGRATION_TEST_DUMMY_CLIP_PING",
           settings: {
-            googleDocId: docId.trim(),
-            serviceAccount: serviceAccount.trim(),
-          }
-        })
+            googleDocId: docId.trim() || undefined,
+            serviceAccount: serviceAccount.trim() || undefined,
+          },
+        }),
       });
 
       const data = await res.json();
-      
+
       if (res.ok && data.success) {
         setValidationStatus("valid");
-        setValidationMsg("Secure Sync verified! Successfully parsed metadata and authenticated with Google Doc.");
+        setValidationMsg(
+          `Connected to "${data.documentTitle || "Google Doc"}" (${(data.tabs || []).length} tab${
+            (data.tabs || []).length === 1 ? "" : "s"
+          } detected).`
+        );
+        if (data.tabs) {
+          setVerificationData({
+            documentTitle: data.documentTitle || "Google Doc",
+            tabs: data.tabs || [],
+            categoryMatches: data.categoryMatches || [],
+          });
+        }
       } else {
         setValidationStatus("invalid");
-        setValidationMsg(data.error || "Authentication failed. Make sure your Service Account email has 'Editor' permissions on your Doc.");
+        setValidationMsg(
+          data.error ||
+            "Authentication failed. Verify your Access Token and ensure your Service Account email has 'Editor' permissions on your Doc."
+        );
       }
     } catch (err: any) {
       setValidationStatus("invalid");
-      setValidationMsg(`Connection check timed out or failed: ${err?.message || String(err)}`);
+      setValidationMsg(`Connection check failed: ${err?.message || String(err)}`);
     }
   };
 
+  const unmatchedCount =
+    verificationData?.categoryMatches.filter((m) => m.fallbackUsed).length || 0;
+
   return (
     <main className="flex-1 min-h-screen bg-transparent text-zinc-200 pb-16">
-      
       <div className="max-w-5xl mx-auto px-4 md:px-8 mt-8 space-y-6">
-        
         {/* Navigation & Title Block */}
         <header className="premium-card p-5 md:p-6 flex flex-col md:flex-row md:items-center md:justify-between gap-4 shadow-xl">
           <div className="flex items-center gap-4">
             <Link
               href="/"
-              className="p-3 bg-zinc-900/60 hover:bg-zinc-850 border border-zinc-800 rounded-xl text-zinc-300 transition-all hover:border-zinc-700 shadow-sm inline-flex items-center justify-center cursor-pointer"
+              className="p-3 bg-zinc-900/60 hover:bg-zinc-800 border border-zinc-800 rounded-xl text-zinc-300 transition-all hover:border-zinc-700 shadow-sm inline-flex items-center justify-center cursor-pointer"
               id="back-home-button"
             >
               <ArrowLeft className="w-4 h-4" />
             </Link>
             <div>
-              <p className="text-[10px] font-mono font-bold text-blue-400 uppercase tracking-widest">Workspace Dashboard</p>
-              <h1 className="text-xl md:text-2xl font-sans font-black text-white tracking-tight">System Settings</h1>
+              <p className="text-[10px] font-mono font-bold text-blue-400 uppercase tracking-widest">
+                Workspace Dashboard
+              </p>
+              <h1 className="text-xl md:text-2xl font-sans font-black text-white tracking-tight">
+                System Settings
+              </h1>
             </div>
           </div>
-          
+
           <div className="flex items-center gap-2">
             <button
               onClick={handleSave}
@@ -181,28 +194,89 @@ export default function SettingsPage() {
               className="flex items-center gap-3 p-4 bg-emerald-950/20 border border-emerald-900/50 rounded-2xl text-emerald-300 text-xs shadow-md border-l-4 border-l-emerald-500"
             >
               <CheckCircle className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-              <p>System settings cached successfully! Ready to capture academic citations seamlessly.</p>
+              <p>System settings saved cleanly! Ready to capture and sync evidence.</p>
             </motion.div>
           )}
         </AnimatePresence>
 
         {/* Setup Panes - Two Columns */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          
           {/* Left Column (Primary Field Configuration) - 7 Cols */}
           <div className="lg:col-span-7 space-y-6">
-            
+            {/* Section 0: Workspace Access Protection */}
+            <section className="premium-card p-5 md:p-6 space-y-4 shadow-lg">
+              <div className="flex items-center justify-between border-b border-zinc-900 pb-3">
+                <div className="flex items-center gap-2">
+                  <Shield className="w-4 h-4 text-emerald-400" />
+                  <h2 className="text-sm font-mono font-bold text-white uppercase tracking-wider">
+                    Workspace Access Token
+                  </h2>
+                </div>
+                <span className="font-mono text-[9px] bg-emerald-950/40 text-emerald-400 border border-emerald-900/50 py-0.5 px-2 rounded-md font-bold uppercase tracking-wider">
+                  RECOMMENDED
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <label
+                    className="text-[10px] font-mono font-bold text-zinc-500 uppercase tracking-wider"
+                    htmlFor="access-token"
+                  >
+                    API Access Token (Matches Server APP_ACCESS_TOKEN)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setShowToken(!showToken)}
+                    className="flex items-center gap-1 text-[10px] font-mono text-zinc-500 hover:text-zinc-300 transition-all cursor-pointer"
+                  >
+                    {showToken ? (
+                      <>
+                        <EyeOff className="w-3.5 h-3.5" /> Hide
+                      </>
+                    ) : (
+                      <>
+                        <Eye className="w-3.5 h-3.5" /> Show
+                      </>
+                    )}
+                  </button>
+                </div>
+                <input
+                  id="access-token"
+                  type={showToken ? "text" : "password"}
+                  value={accessToken}
+                  onChange={(e) => setAccessToken(e.target.value)}
+                  placeholder="Paste your APP_ACCESS_TOKEN secret..."
+                  className="w-full bg-[#18181F] border border-zinc-800 rounded-xl p-3 font-mono text-xs text-zinc-200 outline-none focus:border-blue-500/50 focus:bg-[#1E1E26] transition-all placeholder:text-zinc-600"
+                />
+                <div className="bg-emerald-950/15 border border-emerald-900/35 rounded-xl p-3 text-[11px] text-emerald-300/90 leading-relaxed mt-1">
+                  <span className="font-semibold text-zinc-200 block mb-0.5">
+                    Server-Managed Mode (Safest):
+                  </span>
+                  Keep Gemini API keys, Google Doc ID, and Service Account JSON in Vercel Environment
+                  Variables, set <code className="font-mono text-emerald-300">APP_ACCESS_TOKEN</code>,
+                  and only enter this token in Web Settings, Chrome Extension, and Android. You can leave
+                  the override fields below blank.
+                </div>
+              </div>
+            </section>
+
             {/* Section 1: AI Engine Configuration */}
             <section className="premium-card p-5 md:p-6 space-y-5 shadow-lg">
               <div className="flex items-center gap-2 border-b border-zinc-900 pb-3">
                 <Sparkles className="w-4 h-4 text-blue-400" />
-                <h2 className="text-sm font-mono font-bold text-white uppercase tracking-wider">Gemini Academic Engine</h2>
+                <h2 className="text-sm font-mono font-bold text-white uppercase tracking-wider">
+                  Gemini Academic Engine
+                </h2>
               </div>
 
               <div className="space-y-4">
                 {/* Dropdown for Model */}
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-[10px] font-mono font-bold text-zinc-500 uppercase tracking-wider" htmlFor="model-select">
+                  <label
+                    className="text-[10px] font-mono font-bold text-zinc-500 uppercase tracking-wider"
+                    htmlFor="model-select"
+                  >
                     Intelligence Model Selection
                   </label>
                   <select
@@ -211,26 +285,31 @@ export default function SettingsPage() {
                     onChange={(e) => setModel(e.target.value)}
                     className="w-full bg-[#18181F] border border-zinc-800 rounded-xl p-3 text-xs text-zinc-300 font-mono outline-none focus:border-blue-500/50 focus:bg-[#1E1E26] transition-all cursor-pointer"
                   >
-                    <option value="gemini-3.5-flash">gemini-3.5-flash (Fast & Accurate — Recommended)</option>
-                    <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview (Advanced Synthesis)</option>
-                    <option value="gemini-3.1-flash-lite">gemini-3.1-flash-lite (Ultra-Economical)</option>
+                    {AVAILABLE_MODELS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
                   </select>
                   <p className="text-[10px] text-zinc-500 flex items-center gap-1.5 mt-0.5">
                     <span className="w-1.5 h-1.5 bg-blue-500/80 rounded-full shrink-0"></span>
-                    Standard Flash yields highly accurate, structured citations and fast summaries.
+                    3.5/3.6/3.8 Flash models provide fast, crisp academic structuring with low latency.
                   </p>
                 </div>
 
                 {/* Textarea for Multi Keys Fallback */}
                 <div className="flex flex-col gap-1.5">
                   <div className="flex items-center justify-between">
-                    <label className="text-[10px] font-mono font-bold text-zinc-500 uppercase tracking-wider" htmlFor="api-keys">
-                      Gemini API Key Fallback Stack (One per line)
+                    <label
+                      className="text-[10px] font-mono font-bold text-zinc-500 uppercase tracking-wider"
+                      htmlFor="api-keys"
+                    >
+                      Gemini API Key Fallback Stack (Optional Override — One per line)
                     </label>
                     <button
                       type="button"
                       onClick={() => setShowKeys(!showKeys)}
-                      className="flex items-center gap-1 text-[10px] font-mono text-zinc-500 hover:text-zinc-350 transition-all cursor-pointer"
+                      className="flex items-center gap-1 text-[10px] font-mono text-zinc-500 hover:text-zinc-300 transition-all cursor-pointer"
                     >
                       {showKeys ? (
                         <>
@@ -248,27 +327,30 @@ export default function SettingsPage() {
                     rows={3}
                     value={apiKeys}
                     onChange={(e) => setApiKeys(e.target.value)}
-                    placeholder="Paste Gemini API keys here (fallback stack)..."
-                    className="w-full bg-[#18181F] border border-zinc-800 rounded-xl p-3 font-mono text-xs text-zinc-200 outline-none focus:border-blue-500/50 focus:bg-[#1E1E26] transition-all placeholder:text-zinc-700 leading-relaxed"
+                    placeholder="Leave empty to use Vercel GEMINI_API_KEY, or paste override keys..."
+                    className="w-full bg-[#18181F] border border-zinc-800 rounded-xl p-3 font-mono text-xs text-zinc-200 outline-none focus:border-blue-500/50 focus:bg-[#1E1E26] transition-all placeholder:text-zinc-600 leading-relaxed"
                     style={{ WebkitTextSecurity: showKeys ? "none" : "disc" } as React.CSSProperties}
                   />
-                  <div className="bg-blue-950/20 border border-blue-900/40 rounded-xl p-3.5 text-[11px] text-blue-300 leading-relaxed">
-                    <span className="font-semibold block mb-0.5 text-zinc-200">✦ Robust Study Flow Protection:</span>
-                    If empty, our server uses a backup platform key. If multiple keys are provided, the system automatically cycles keys in the stack in case of rate limits, guaranteeing zero interruptions while studying.
-                  </div>
                 </div>
 
                 {/* Custom Gemini Prompt Editor */}
                 <div className="flex flex-col gap-1.5 pt-2">
                   <div className="flex items-center justify-between">
-                    <label className="text-[10px] font-mono font-bold text-zinc-500 uppercase tracking-wider" htmlFor="custom-prompt">
-                      Custom Gemini Translation Prompt (Optional)
+                    <label
+                      className="text-[10px] font-mono font-bold text-zinc-500 uppercase tracking-wider"
+                      htmlFor="custom-prompt"
+                    >
+                      Custom Gemini System Prompt (Optional)
                     </label>
                     {customPrompt && (
                       <button
                         type="button"
                         onClick={() => {
-                          if (window.confirm("Are you sure you want to restore the default academic syllabus prompt? This will clear your custom text.")) {
+                          if (
+                            window.confirm(
+                              "Restore the default CSS academic syllabus prompt? This clears your custom text."
+                            )
+                          ) {
                             setCustomPrompt("");
                           }
                         }}
@@ -283,29 +365,39 @@ export default function SettingsPage() {
                     rows={6}
                     value={customPrompt}
                     onChange={(e) => setCustomPrompt(e.target.value)}
-                    placeholder={`If blank, the default CSS academic syllabus prompt below is active:\n\n${DEFAULT_SYSTEM_PROMPT}`}
+                    placeholder={`If blank, the default CSS syllabus prompt is active:\n\n${DEFAULT_SYSTEM_PROMPT}`}
                     className="w-full bg-[#18181F] border border-zinc-800 rounded-xl p-3 font-mono text-xs text-zinc-300 outline-none focus:border-blue-500/50 focus:bg-[#1E1E26] transition-all placeholder:text-zinc-600 leading-relaxed"
                   />
                   <div className="text-[10px] text-zinc-500 mt-0.5 leading-relaxed">
-                    Personalize your system instructions to modify how Gemini processes inputs (e.g., asking for specific exam tags, outline markers, syllabus links, or word limits).
+                    The 12 canonical CSS category names are now automatically preserved even when using
+                    a custom prompt.
                   </div>
                 </div>
-
               </div>
             </section>
 
             {/* Section 2: Google Docs Sync Configuration */}
             <section className="premium-card p-5 md:p-6 space-y-5 shadow-lg">
-              <div className="flex items-center gap-2 border-b border-zinc-900 pb-3">
-                <FileText className="w-4.5 h-4.5 text-blue-400" />
-                <h2 className="text-sm font-mono font-bold text-white uppercase tracking-wider">Google Docs Synchronization</h2>
+              <div className="flex items-center justify-between border-b border-zinc-900 pb-3">
+                <div className="flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-blue-400" />
+                  <h2 className="text-sm font-mono font-bold text-white uppercase tracking-wider">
+                    Google Docs Synchronization
+                  </h2>
+                </div>
+                <span className="font-mono text-[9px] text-zinc-500 uppercase">
+                  Optional Client Override
+                </span>
               </div>
 
               <div className="space-y-4">
                 {/* Doc ID Input */}
                 <div className="flex flex-col gap-1.5">
-                  <label className="text-[10px] font-mono font-bold text-zinc-500 uppercase tracking-wider" htmlFor="doc-id">
-                    Target Google Doc ID
+                  <label
+                    className="text-[10px] font-mono font-bold text-zinc-500 uppercase tracking-wider"
+                    htmlFor="doc-id"
+                  >
+                    Target Google Doc ID (Leave blank to use server GOOGLE_DOC_ID)
                   </label>
                   <input
                     id="doc-id"
@@ -313,24 +405,29 @@ export default function SettingsPage() {
                     value={docId}
                     onChange={(e) => setDocId(e.target.value)}
                     placeholder="e.g. 1a2b3c4d5e6f7G8h9i..."
-                    className="w-full bg-[#18181F] border border-zinc-800 rounded-xl p-3 font-mono text-xs text-zinc-200 outline-none focus:border-blue-500/50 focus:bg-[#1E1E26] transition-all placeholder:text-zinc-700"
+                    className="w-full bg-[#18181F] border border-zinc-800 rounded-xl p-3 font-mono text-xs text-zinc-200 outline-none focus:border-blue-500/50 focus:bg-[#1E1E26] transition-all placeholder:text-zinc-600"
                   />
                   <p className="text-[10px] text-zinc-500 leading-relaxed mt-0.5 flex gap-1 items-start">
                     <Info className="w-3.5 h-3.5 shrink-0 text-zinc-500 mt-0.5" />
-                    <span>Copy this string from your Google Doc URL bar. (For example, inside: /d/<strong>[DOC_ID_HERE]</strong>/edit)</span>
+                    <span>
+                      Copy this string from your Google Doc URL: /d/<strong>[DOC_ID_HERE]</strong>/edit
+                    </span>
                   </p>
                 </div>
 
                 {/* Service Account JSON Textarea */}
                 <div className="flex flex-col gap-1.5">
                   <div className="flex items-center justify-between">
-                    <label className="text-[10px] font-mono font-bold text-zinc-500 uppercase tracking-wider" htmlFor="service-account">
-                      Google Service Account Account JSON
+                    <label
+                      className="text-[10px] font-mono font-bold text-zinc-500 uppercase tracking-wider"
+                      htmlFor="service-account"
+                    >
+                      Google Service Account JSON (Leave blank to use server credentials)
                     </label>
                     <button
                       type="button"
                       onClick={() => setShowSA(!showSA)}
-                      className="flex items-center gap-1 text-[10px] font-mono text-zinc-500 hover:text-zinc-355 transition-all cursor-pointer"
+                      className="flex items-center gap-1 text-[10px] font-mono text-zinc-500 hover:text-zinc-300 transition-all cursor-pointer"
                     >
                       {showSA ? (
                         <>
@@ -349,25 +446,28 @@ export default function SettingsPage() {
                     value={serviceAccount}
                     onChange={(e) => setServiceAccount(e.target.value)}
                     placeholder='{ "type": "service_account", "project_id": "...", "private_key": "..." }'
-                    className="w-full bg-[#18181F] border border-zinc-800 rounded-xl p-3 font-mono text-xs text-zinc-200 outline-none focus:border-blue-500/50 focus:bg-[#1E1E26] transition-all placeholder:text-zinc-700 leading-relaxed"
+                    className="w-full bg-[#18181F] border border-zinc-800 rounded-xl p-3 font-mono text-xs text-zinc-200 outline-none focus:border-blue-500/50 focus:bg-[#1E1E26] transition-all placeholder:text-zinc-600 leading-relaxed"
                     style={{ WebkitTextSecurity: showSA ? "none" : "disc" } as React.CSSProperties}
                   />
                   <p className="text-[10px] text-zinc-500 leading-relaxed flex gap-1 items-start mt-0.5">
                     <Info className="w-3.5 h-3.5 shrink-0 text-zinc-500 mt-0.5" />
-                    <span>Generate a credentials key file inside your Google Cloud IAM Console and paste the JSON string above. Make sure your Doc is shared with the service account email.</span>
+                    <span>
+                      Share your Google Doc as <strong>Editor</strong> with the service account email.
+                    </span>
                   </p>
                 </div>
 
                 {/* Connection Validation */}
                 <div className="border-t border-zinc-900 pt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                   <div className="text-[10px] text-zinc-500 max-w-sm leading-relaxed">
-                    Instantly test the connection to verify that authorized access is active before committing changes.
+                    Verify auth token, Google Docs access, and inspect how all 12 CSS categories map
+                    to your document tabs.
                   </div>
                   <button
                     type="button"
                     onClick={handleValidateConnection}
                     disabled={validationStatus === "validating"}
-                    className="bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 hover:border-zinc-700 text-zinc-200 text-xs font-semibold py-2.5 px-4 rounded-xl shadow-sm transition-all flex items-center justify-center gap-1.5 disabled:bg-zinc-950 disabled:text-zinc-600 cursor-pointer"
+                    className="bg-zinc-900 border border-zinc-800 hover:bg-zinc-800 hover:border-zinc-700 text-zinc-200 text-xs font-semibold py-2.5 px-4 rounded-xl shadow-sm transition-all flex items-center justify-center gap-1.5 disabled:bg-zinc-950 disabled:text-zinc-600 cursor-pointer shrink-0"
                     id="validate-doc-credentials-btn"
                   >
                     {validationStatus === "validating" ? (
@@ -388,10 +488,38 @@ export default function SettingsPage() {
                       initial={{ opacity: 0, height: 0 }}
                       animate={{ opacity: 1, height: "auto" }}
                       exit={{ opacity: 0, height: 0 }}
-                      className="p-3 bg-emerald-950/20 border border-emerald-900/50 rounded-xl text-emerald-300 text-xs flex items-center gap-2"
+                      className="p-3.5 bg-emerald-950/20 border border-emerald-900/50 rounded-xl text-emerald-300 text-xs space-y-3"
                     >
-                      <CheckCircle className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-                      <span>{validationMsg}</span>
+                      <div className="flex items-center gap-2">
+                        <CheckCircle className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                        <span className="font-medium">{validationMsg}</span>
+                      </div>
+
+                      {verificationData && verificationData.tabs.length > 0 && (
+                        <div className="border-t border-emerald-900/40 pt-2.5 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[10px] font-mono uppercase text-zinc-400 font-bold">
+                              Detected Document Tabs
+                            </span>
+                            {unmatchedCount > 0 && (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-mono text-amber-400">
+                                <AlertTriangle className="w-3 h-3" />
+                                {unmatchedCount} categories using fallback tab
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {verificationData.tabs.map((tab, idx) => (
+                              <span
+                                key={idx}
+                                className="text-[10px] font-mono bg-zinc-900/90 text-zinc-200 border border-zinc-800 px-2 py-0.5 rounded-md"
+                              >
+                                {tab}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </motion.div>
                   )}
                   {validationStatus === "invalid" && (
@@ -406,60 +534,87 @@ export default function SettingsPage() {
                     </motion.div>
                   )}
                 </AnimatePresence>
-
               </div>
             </section>
-
           </div>
 
           {/* Right Column (Chrome Extension Guidelines) - 5 Cols */}
           <div className="lg:col-span-5 space-y-6">
-            
-            {/* Section 4: Chrome Extension Integration */}
             <section className="premium-card p-5 md:p-6 space-y-4 shadow-lg">
               <div className="flex items-center gap-2 border-b border-zinc-900 pb-3">
                 <Chrome className="w-4 h-4 text-blue-400" />
-                <h2 className="text-sm font-mono font-bold text-white uppercase tracking-wider">Chrome Extension</h2>
+                <h2 className="text-sm font-mono font-bold text-white uppercase tracking-wider">
+                  Chrome / Edge Extension
+                </h2>
               </div>
 
               <div className="text-xs text-zinc-400 space-y-3 leading-relaxed">
                 <p>
-                  Deploy our robust **Manifest V3 Chrome Extension** directly from your local project files to capture evidence in a floating overlay modal without leaving your active tab!
+                  Load the <strong>Manifest V3 Chrome Extension</strong> from your project files to
+                  capture highlighted text in an instant Shadow DOM overlay without leaving your tab.
                 </p>
 
                 <div className="bg-[#18181F] p-4 border border-zinc-800/80 rounded-xl space-y-3.5">
                   <div className="space-y-1">
-                    <span className="font-bold text-zinc-200 text-[10px] font-mono block">1. LOAD THE EXTENSION:</span>
+                    <span className="font-bold text-zinc-200 text-[10px] font-mono block">
+                      1. LOAD OR RELOAD THE EXTENSION:
+                    </span>
                     <ol className="list-decimal list-inside space-y-1.5 mt-2 text-[10.5px] text-zinc-400">
-                      <li>Open Chrome and navigate to <code className="bg-zinc-900 text-zinc-300 px-1 py-0.5 rounded font-mono text-[9px]">chrome://extensions/</code></li>
-                      <li>Toggle <strong>Developer mode</strong> in the top-right corner.</li>
-                      <li>Click the <strong>Load unpacked</strong> button in the top-left corner.</li>
-                      <li>Select the <code className="bg-zinc-900 text-zinc-300 px-1.5 py-0.5 rounded font-mono text-[9px]">chrome-extension</code> folder inside your root project folder.</li>
+                      <li>
+                        Open{" "}
+                        <code className="bg-zinc-900 text-zinc-300 px-1 py-0.5 rounded font-mono text-[9px]">
+                          chrome://extensions/
+                        </code>{" "}
+                        or{" "}
+                        <code className="bg-zinc-900 text-zinc-300 px-1 py-0.5 rounded font-mono text-[9px]">
+                          edge://extensions/
+                        </code>
+                      </li>
+                      <li>
+                        Enable <strong>Developer mode</strong> and click <strong>Load unpacked</strong>.
+                      </li>
+                      <li>
+                        Select the{" "}
+                        <code className="bg-zinc-900 text-zinc-300 px-1.5 py-0.5 rounded font-mono text-[9px]">
+                          chrome-extension
+                        </code>{" "}
+                        folder (enable <em>Allow access to file URLs</em> for local PDFs).
+                      </li>
                     </ol>
                   </div>
 
                   <div className="border-t border-zinc-800/80 pt-3 space-y-2">
-                    <span className="font-bold text-zinc-200 text-[10px] font-mono block">2. CONNECT &amp; SYNC:</span>
-                    <ol className="list-decimal list-inside space-y-1.5 text-[10.5px] text-zinc-400" start={5}>
-                      <li>Click the extension icon in your Chrome toolbar.</li>
-                      <li>Click the <strong>Sync Settings from Page</strong> button to automatically copy your API Keys and Google Doc configurations.</li>
+                    <span className="font-bold text-zinc-200 text-[10px] font-mono block">
+                      2. SYNC SETTINGS &amp; ACCESS TOKEN:
+                    </span>
+                    <ol
+                      className="list-decimal list-inside space-y-1.5 text-[10.5px] text-zinc-400"
+                      start={4}
+                    >
+                      <li>Save your Access Token and settings on this page first.</li>
+                      <li>
+                        Click the extension icon and press <strong>Sync Settings from Page</strong>.
+                      </li>
                     </ol>
                   </div>
 
-                  <div className="border-t border-zinc-800/80 pt-3 bg-zinc-950/20 p-3 rounded-lg border border-dashed border-zinc-800">
-                    <span className="font-bold text-blue-400 text-[10.5px] font-mono block">✦ SEAMLESS WORKFLOW:</span>
-                    <p className="text-[10px] text-zinc-400 mt-1">
-                      Highlight any text on any website, right-click, and select <strong>&quot;Send to Scholar&apos;s Ledger&quot;</strong>. A beautiful floating card will slide in directly on the page, letting you edit details and sync evidence instantly!
+                  <div className="border-t border-zinc-800/80 pt-3 bg-zinc-950/30 p-3 rounded-lg border border-dashed border-zinc-800 space-y-1">
+                    <span className="font-bold text-blue-400 text-[10.5px] font-mono block">
+                      FAST CAPTURE SHORTCUTS:
+                    </span>
+                    <p className="text-[10.5px] text-zinc-400">
+                      Highlight text on any webpage or PDF and either press{" "}
+                      <kbd className="bg-zinc-900 border border-zinc-700 px-1.5 py-0.5 rounded text-zinc-200 font-mono text-[9.5px]">
+                        Alt+Shift+C
+                      </kbd>{" "}
+                      or right-click → <strong>&quot;Send to Scholar&apos;s Ledger&quot;</strong>.
                     </p>
                   </div>
                 </div>
               </div>
             </section>
-
           </div>
-
         </div>
-
       </div>
     </main>
   );

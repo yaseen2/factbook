@@ -12,8 +12,8 @@ android {
     applicationId = "com.scholar.factbook"
     minSdk = 24
     targetSdk = 35
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -45,6 +45,7 @@ dependencies {
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.lifecycle.runtime.ktx)
+  implementation(libs.androidx.work.runtime.ktx)
   implementation(libs.okhttp)
   implementation("com.google.code.gson:gson:2.11.0")
   debugImplementation(libs.androidx.compose.ui.tooling)

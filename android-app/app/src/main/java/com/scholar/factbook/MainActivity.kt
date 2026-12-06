@@ -1,17 +1,24 @@
 package com.scholar.factbook
 
 import android.content.Context
-import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.animation.core.*
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,44 +32,38 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.google.gson.JsonObject
-import kotlinx.coroutines.CoroutineScope
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import android.net.Network
-import android.net.NetworkRequest
-import androidx.compose.ui.text.style.TextOverflow
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import java.io.IOException
-import java.util.concurrent.TimeUnit
+import java.util.UUID
 
 class MainActivity : ComponentActivity() {
-    private val client = OkHttpClient.Builder()
-        .connectTimeout(60, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(60, TimeUnit.SECONDS)
-        .build()
     private val offlineFactStore by lazy { OfflineFactStore(this) }
     private val offlineFactsState = mutableStateOf<List<OfflineFact>>(emptyList())
     private val isOnlineState = mutableStateOf(false)
     private val vercelUrlState = mutableStateOf("")
+    private val accessTokenState = mutableStateOf("")
     private val syncingItemIdState = mutableStateOf<String?>(null)
+    private val isSyncingAllState = mutableStateOf(false)
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Load saved Vercel URL from SharedPreferences
-        val sharedPref = getSharedPreferences("factbook_prefs", Context.MODE_PRIVATE)
-        vercelUrlState.value = sharedPref.getString("vercel_url", "") ?: ""
+        val sharedPref = getSharedPreferences(FactbookApiClient.PREFS_NAME, Context.MODE_PRIVATE)
+        vercelUrlState.value = sharedPref.getString(FactbookApiClient.KEY_VERCEL_URL, "") ?: ""
+        accessTokenState.value = sharedPref.getString(FactbookApiClient.KEY_ACCESS_TOKEN, "") ?: ""
 
         offlineFactsState.value = offlineFactStore.getFacts()
+        if (offlineFactsState.value.isNotEmpty() && vercelUrlState.value.isNotBlank()) {
+            SyncQueueWorker.enqueue(this)
+        }
         registerNetworkCallback()
 
         setContent {
@@ -73,36 +74,40 @@ class MainActivity : ComponentActivity() {
                 ) {
                     MainScreen(
                         vercelUrl = vercelUrlState.value,
+                        accessToken = accessTokenState.value,
                         offlineFacts = offlineFactsState.value,
                         isOnline = isOnlineState.value,
                         syncingItemId = syncingItemIdState.value,
-                        onSaveVercelUrl = { url ->
-                            sharedPref.edit().putString("vercel_url", url).apply()
-                            vercelUrlState.value = url
-                            Toast.makeText(this, "Vercel Workspace URL Saved", Toast.LENGTH_SHORT).show()
+                        isSyncingAll = isSyncingAllState.value,
+                        onSaveSettings = { url, token ->
+                            val cleanUrl = url.trim().removeSuffix("/")
+                            val cleanToken = token.trim()
+                            sharedPref.edit()
+                                .putString(FactbookApiClient.KEY_VERCEL_URL, cleanUrl)
+                                .putString(FactbookApiClient.KEY_ACCESS_TOKEN, cleanToken)
+                                .apply()
+                            vercelUrlState.value = cleanUrl
+                            accessTokenState.value = cleanToken
+                            Toast.makeText(this, "Workspace Config Saved", Toast.LENGTH_SHORT).show()
+                            if (offlineFactsState.value.isNotEmpty() && cleanUrl.isNotBlank()) {
+                                SyncQueueWorker.enqueue(this)
+                            }
                         },
-                        onSubmit = { vercelUrl, text, sourceUrl, sourceTitle, contextRemarks, onFinish ->
-                            submitCapture(vercelUrl, text, sourceUrl, sourceTitle, contextRemarks,
-                                onSuccess = {
-                                    onFinish()
-                                },
-                                onFailure = { error ->
-                                    onFinish()
-                                }
+                        onSubmit = { text, sourceUrl, sourceTitle, contextRemarks, forcedCategory, onComplete ->
+                            submitCapture(
+                                text = text,
+                                sourceUrl = sourceUrl,
+                                sourceTitle = sourceTitle,
+                                contextRemarks = contextRemarks,
+                                forcedCategory = forcedCategory,
+                                onComplete = onComplete
                             )
                         },
                         onSyncSingleClick = { fact ->
-                            syncingItemIdState.value = fact.id
-                            syncThisFact(vercelUrlState.value, fact,
-                                onSuccess = {
-                                    syncingItemIdState.value = null
-                                    Toast.makeText(this, "Synced successfully!", Toast.LENGTH_SHORT).show()
-                                },
-                                onFailure = { errorMsg ->
-                                    syncingItemIdState.value = null
-                                    Toast.makeText(this, "Sync failed: $errorMsg", Toast.LENGTH_LONG).show()
-                                }
-                            )
+                            syncSingleFact(fact)
+                        },
+                        onSyncAllClick = {
+                            syncAllFacts()
                         },
                         onDeleteClick = { id ->
                             offlineFactStore.removeFact(id)
@@ -117,7 +122,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Refresh offline queue facts list when app is focused/resumed
         offlineFactsState.value = offlineFactStore.getFacts()
     }
 
@@ -130,116 +134,176 @@ class MainActivity : ComponentActivity() {
         val connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val network = connectivityManager.activeNetwork ?: return false
         val activeNetwork = connectivityManager.getNetworkCapabilities(network) ?: return false
-        return when {
-            activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> true
-            activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> true
-            activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> true
-            else -> false
-        }
+        return activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+            activeNetwork.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
     }
 
-    private fun getErrorMessage(responseBody: String?): String {
-        if (responseBody.isNullOrEmpty()) return "Server error (empty response)"
-        return try {
-            val json = com.google.gson.JsonParser.parseString(responseBody).asJsonObject
-            if (json.has("error")) {
-                json.get("error").asString
-            } else {
-                responseBody
-            }
-        } catch (e: Exception) {
-            responseBody
+    private fun formatSuccessToast(res: CaptureResponseResult): String {
+        val cat = res.category ?: "Ledger"
+        val tab = res.matchedTab
+        return when {
+            tab != null && res.fallbackUsed -> "Synced ($cat → fallback tab: $tab)"
+            tab != null -> "Synced → $tab"
+            else -> "Synced → $cat"
         }
     }
 
     private fun submitCapture(
-        vercelUrl: String,
         text: String,
         sourceUrl: String,
         sourceTitle: String,
         contextRemarks: String,
-        onSuccess: () -> Unit,
-        onFailure: (String) -> Unit
+        forcedCategory: String,
+        onComplete: (clearForm: Boolean) -> Unit
     ) {
-        val cleanUrl = vercelUrl.trim().removeSuffix("/")
+        val cleanUrl = vercelUrlState.value.trim().removeSuffix("/")
         if (cleanUrl.isEmpty() || !cleanUrl.startsWith("http")) {
-            Toast.makeText(this, "Please configure a valid Vercel deployment URL", Toast.LENGTH_LONG).show()
-            onFailure("Invalid URL")
+            Toast.makeText(
+                this,
+                "Configure a valid Vercel Workspace URL in Settings first.",
+                Toast.LENGTH_LONG
+            ).show()
+            // Never wipe the user's clipping on a configuration error
+            onComplete(false)
             return
         }
 
-        val factId = System.currentTimeMillis().toString()
+        val fact = OfflineFact(
+            id = UUID.randomUUID().toString(),
+            text = text.trim(),
+            sourceUrl = sourceUrl.trim(),
+            sourceTitle = sourceTitle.trim(),
+            context = contextRemarks.trim(),
+            forcedCategory = forcedCategory.takeIf { it.isNotBlank() }
+        )
 
         if (!isNetworkAvailable()) {
-            val offlineFact = OfflineFact(
-                id = factId,
-                text = text,
-                sourceUrl = sourceUrl,
-                sourceTitle = sourceTitle,
-                context = contextRemarks
-            )
-            offlineFactStore.addFact(offlineFact)
+            offlineFactStore.addFact(fact)
             offlineFactsState.value = offlineFactStore.getFacts()
-            Toast.makeText(this, "Offline Mode: Saved to capture queue", Toast.LENGTH_LONG).show()
-            onSuccess()
+            SyncQueueWorker.enqueue(this)
+            Toast.makeText(
+                this,
+                "Offline: Queued for automatic sync when online.",
+                Toast.LENGTH_LONG
+            ).show()
+            onComplete(true)
             return
         }
 
-        val endpoint = "$cleanUrl/api/capture"
+        val token = accessTokenState.value
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                FactbookApiClient.submitCapture(cleanUrl, token, fact)
+            }
 
-        val json = JsonObject().apply {
-            addProperty("id", factId) // Add ID for deduplication on server side
-            addProperty("text", text)
-            if (sourceUrl.isNotEmpty()) addProperty("sourceUrl", sourceUrl)
-            if (sourceTitle.isNotEmpty()) addProperty("sourceTitle", sourceTitle)
-            if (contextRemarks.isNotEmpty()) addProperty("context", contextRemarks)
+            if (result.ok) {
+                Toast.makeText(this@MainActivity, formatSuccessToast(result), Toast.LENGTH_LONG).show()
+                onComplete(true)
+            } else if (result.authFailed) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Unauthorized: Check Access Token in Settings.",
+                    Toast.LENGTH_LONG
+                ).show()
+                onComplete(false)
+            } else {
+                offlineFactStore.addFact(fact)
+                offlineFactsState.value = offlineFactStore.getFacts()
+                SyncQueueWorker.enqueue(this@MainActivity)
+                Toast.makeText(
+                    this@MainActivity,
+                    "Sync error: ${result.errorMessage}. Saved to auto-sync queue.",
+                    Toast.LENGTH_LONG
+                ).show()
+                onComplete(true)
+            }
+        }
+    }
+
+    private fun syncSingleFact(fact: OfflineFact) {
+        val cleanUrl = vercelUrlState.value.trim().removeSuffix("/")
+        if (cleanUrl.isEmpty() || !cleanUrl.startsWith("http")) {
+            Toast.makeText(this, "Set Vercel URL in Settings first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!isOnlineState.value) {
+            Toast.makeText(this, "Internet connection unavailable", Toast.LENGTH_SHORT).show()
+            return
         }
 
-        val requestBody = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-        val request = Request.Builder()
-            .url(endpoint)
-            .post(requestBody)
-            .build()
+        syncingItemIdState.value = fact.id
+        val token = accessTokenState.value
 
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val response = client.newCall(request).execute()
-                val responseBody = response.body?.string()
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                FactbookApiClient.submitCapture(cleanUrl, token, fact)
+            }
+            syncingItemIdState.value = null
 
-                withContext(Dispatchers.Main) {
-                    if (response.isSuccessful) {
-                        Toast.makeText(this@MainActivity, "Evidence Synchronized Successfully!", Toast.LENGTH_LONG).show()
-                        onSuccess()
-                    } else {
-                        val serverError = getErrorMessage(responseBody)
-                        Toast.makeText(this@MainActivity, "Sync Error: $serverError. Saved to offline queue.", Toast.LENGTH_LONG).show()
-                        val offlineFact = OfflineFact(
-                            id = factId,
-                            text = text,
-                            sourceUrl = sourceUrl,
-                            sourceTitle = sourceTitle,
-                            context = contextRemarks
-                        )
-                        offlineFactStore.addFact(offlineFact)
-                        offlineFactsState.value = offlineFactStore.getFacts()
-                        onSuccess()
+            if (result.ok) {
+                offlineFactStore.removeFact(fact.id)
+                offlineFactsState.value = offlineFactStore.getFacts()
+                Toast.makeText(this@MainActivity, formatSuccessToast(result), Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Sync failed: ${result.errorMessage}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    private fun syncAllFacts() {
+        val cleanUrl = vercelUrlState.value.trim().removeSuffix("/")
+        if (cleanUrl.isEmpty() || !cleanUrl.startsWith("http")) {
+            Toast.makeText(this, "Set Vercel URL in Settings first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!isOnlineState.value) {
+            Toast.makeText(this, "Internet connection unavailable", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val queue = offlineFactStore.getFacts()
+        if (queue.isEmpty() || isSyncingAllState.value) return
+
+        isSyncingAllState.value = true
+        val token = accessTokenState.value
+
+        lifecycleScope.launch {
+            var syncedCount = 0
+            var failedCount = 0
+            var authError = false
+
+            for (fact in queue) {
+                syncingItemIdState.value = fact.id
+                val result = withContext(Dispatchers.IO) {
+                    FactbookApiClient.submitCapture(cleanUrl, token, fact)
+                }
+                if (result.ok) {
+                    offlineFactStore.removeFact(fact.id)
+                    offlineFactsState.value = offlineFactStore.getFacts()
+                    syncedCount++
+                } else {
+                    failedCount++
+                    if (result.authFailed) {
+                        authError = true
+                        break
                     }
                 }
-            } catch (e: IOException) {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(this@MainActivity, "Connection failure. Saved to queue.", Toast.LENGTH_LONG).show()
-                    val offlineFact = OfflineFact(
-                        id = factId,
-                        text = text,
-                        sourceUrl = sourceUrl,
-                        sourceTitle = sourceTitle,
-                        context = contextRemarks
-                    )
-                    offlineFactStore.addFact(offlineFact)
-                    offlineFactsState.value = offlineFactStore.getFacts()
-                    onSuccess()
-                }
             }
+
+            syncingItemIdState.value = null
+            isSyncingAllState.value = false
+
+            val summary = when {
+                authError -> "Stopped: Invalid Access Token in Settings."
+                failedCount == 0 -> "Synced all $syncedCount queued item(s) to Google Docs!"
+                else -> "Synced $syncedCount, $failedCount failed (kept in queue)."
+            }
+            Toast.makeText(this@MainActivity, summary, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -255,6 +319,9 @@ class MainActivity : ComponentActivity() {
             override fun onAvailable(network: Network) {
                 runOnUiThread {
                     isOnlineState.value = true
+                    if (offlineFactStore.getFacts().isNotEmpty() && vercelUrlState.value.isNotBlank()) {
+                        SyncQueueWorker.enqueue(this@MainActivity)
+                    }
                 }
             }
 
@@ -268,7 +335,8 @@ class MainActivity : ComponentActivity() {
                 network: Network,
                 networkCapabilities: NetworkCapabilities
             ) {
-                val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                val hasInternet =
+                    networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 runOnUiThread {
                     isOnlineState.value = hasInternet
                 }
@@ -293,60 +361,6 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
-
-    private fun syncThisFact(
-        vercelUrl: String,
-        fact: OfflineFact,
-        onSuccess: () -> Unit,
-        onFailure: (String) -> Unit
-    ) {
-        val cleanUrl = vercelUrl.trim().removeSuffix("/")
-        if (cleanUrl.isEmpty() || !cleanUrl.startsWith("http")) {
-            onFailure("Set Vercel URL in settings first")
-            return
-        }
-
-        if (!isOnlineState.value) {
-            onFailure("Internet connection unavailable")
-            return
-        }
-
-        val endpoint = "$cleanUrl/api/capture"
-        val json = JsonObject().apply {
-            addProperty("id", fact.id)
-            addProperty("text", fact.text)
-            if (fact.sourceUrl.isNotEmpty()) addProperty("sourceUrl", fact.sourceUrl)
-            if (fact.sourceTitle.isNotEmpty()) addProperty("sourceTitle", fact.sourceTitle)
-            if (fact.context.isNotEmpty()) addProperty("context", fact.context)
-        }
-
-        val requestBody = json.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
-        val request = Request.Builder()
-            .url(endpoint)
-            .post(requestBody)
-            .build()
-
-        CoroutineScope(Dispatchers.IO).launch {
-            try {
-                val response = client.newCall(request).execute()
-                val responseBody = response.body?.string()
-                withContext(Dispatchers.Main) {
-                    if (response.isSuccessful) {
-                        offlineFactStore.removeFact(fact.id)
-                        offlineFactsState.value = offlineFactStore.getFacts()
-                        onSuccess()
-                    } else {
-                        val errorMsg = getErrorMessage(responseBody)
-                        onFailure(errorMsg)
-                    }
-                }
-            } catch (e: IOException) {
-                withContext(Dispatchers.Main) {
-                    onFailure(e.message ?: "Connection error")
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -363,6 +377,97 @@ fun FactbookTheme(content: @Composable () -> Unit) {
         colorScheme = darkColors,
         content = content
     )
+}
+
+@Composable
+fun CategoryDropdownField(
+    selectedCategory: String,
+    onCategorySelected: (String) -> Unit,
+    fieldBackground: Color = Color(0xFF080914)
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = true }
+                .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(16.dp)),
+            color = fieldBackground,
+            shape = RoundedCornerShape(16.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 13.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "TARGET CATEGORY",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 9.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = selectedCategory.ifBlank { "Auto-Detect Best Fit (Gemini AI)" },
+                        color = if (selectedCategory.isBlank()) Color(0xFFCBD5E1) else Color(0xFF60A5FA),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Text(
+                    text = "▼",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 11.sp
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier
+                .background(Color(0xFF13152A))
+                .heightIn(max = 320.dp)
+        ) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        "Auto-Detect Best Fit (Gemini AI)",
+                        color = Color(0xFF93C5FD),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
+                onClick = {
+                    onCategorySelected("")
+                    expanded = false
+                }
+            )
+            FactbookApiClient.PREDEFINED_CATEGORIES.forEach { cat ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            cat,
+                            color = if (cat == selectedCategory) Color(0xFF60A5FA) else Color.White,
+                            fontSize = 13.sp
+                        )
+                    },
+                    onClick = {
+                        onCategorySelected(cat)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -413,23 +518,29 @@ fun PulsatingConnectionStatus(isOnline: Boolean) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MainScreen(
     vercelUrl: String,
+    accessToken: String,
     offlineFacts: List<OfflineFact>,
     isOnline: Boolean,
     syncingItemId: String?,
-    onSaveVercelUrl: (String) -> Unit,
-    onSubmit: (String, String, String, String, String, () -> Unit) -> Unit,
+    isSyncingAll: Boolean,
+    onSaveSettings: (String, String) -> Unit,
+    onSubmit: (String, String, String, String, String, (Boolean) -> Unit) -> Unit,
     onSyncSingleClick: (OfflineFact) -> Unit,
+    onSyncAllClick: () -> Unit,
     onDeleteClick: (String) -> Unit
 ) {
     var vercelUrlInput by remember(vercelUrl) { mutableStateOf(vercelUrl) }
+    var accessTokenInput by remember(accessToken) { mutableStateOf(accessToken) }
+    var showToken by remember { mutableStateOf(false) }
+
     var textInput by remember { mutableStateOf("") }
     var sourceUrlInput by remember { mutableStateOf("") }
     var sourceTitleInput by remember { mutableStateOf("") }
     var contextInput by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("") }
 
     var showSettings by remember { mutableStateOf(vercelUrl.isEmpty() || vercelUrl.contains("your-app")) }
     var isSubmitting by remember { mutableStateOf(false) }
@@ -445,6 +556,16 @@ fun MainScreen(
 
     val actionButtonGradient = Brush.horizontalGradient(
         colors = listOf(Color(0xFF3B82F6), Color(0xFF8B5CF6))
+    )
+
+    val inputColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = Color.White,
+        unfocusedTextColor = Color.White,
+        focusedContainerColor = textInputFieldBg,
+        unfocusedContainerColor = textInputFieldBg,
+        focusedBorderColor = focusedBorderColor,
+        unfocusedBorderColor = Color(0x1AFFFFFF),
+        cursorColor = focusedBorderColor
     )
 
     Box(
@@ -463,7 +584,7 @@ fun MainScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 16.dp, bottom = 8.dp),
+                    .padding(top = 12.dp, bottom = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -471,7 +592,7 @@ fun MainScreen(
                     text = "Scholar's Ledger",
                     color = Color.White,
                     fontWeight = FontWeight.Black,
-                    fontSize = 24.sp,
+                    fontSize = 23.sp,
                     letterSpacing = (-0.5).sp
                 )
 
@@ -500,21 +621,21 @@ fun MainScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Center scrollable workstation forms vertically
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.TopCenter
             ) {
                 Column(
                     modifier = Modifier
                         .verticalScroll(rememberScrollState())
-                        .fillMaxWidth(),
+                        .fillMaxWidth()
+                        .padding(bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Offline Sync Alert Card (grows dynamically)
+                    // Offline Sync Queue Card
                     if (offlineFacts.isNotEmpty()) {
                         Card(
                             modifier = Modifier
@@ -524,7 +645,7 @@ fun MainScreen(
                             shape = RoundedCornerShape(20.dp)
                         ) {
                             Column(
-                                modifier = Modifier.padding(18.dp),
+                                modifier = Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Row(
@@ -542,30 +663,46 @@ fun MainScreen(
                                                 .background(Color(0xFFF59E0B), RoundedCornerShape(3.dp))
                                         )
                                         Text(
-                                            text = "OFFLINE CAPTURE QUEUE",
+                                            text = "OFFLINE QUEUE (${offlineFacts.size})",
                                             color = Color(0xFFFBBF24),
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 10.sp,
                                             fontFamily = FontFamily.Monospace,
-                                            letterSpacing = 1.sp
+                                            letterSpacing = 0.8.sp
                                         )
                                     }
 
-                                    Text(
-                                        text = "${offlineFacts.size} Pending",
-                                        color = Color(0xFFFBBF24),
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 10.sp,
-                                        modifier = Modifier
-                                            .background(Color(0x33F59E0B), RoundedCornerShape(6.dp))
-                                            .padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
+                                    Button(
+                                        onClick = onSyncAllClick,
+                                        enabled = isOnline && !isSyncingAll && syncingItemId == null,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = Color(0xFFF59E0B),
+                                            disabledContainerColor = Color(0xFF27272A)
+                                        ),
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 5.dp)
+                                    ) {
+                                        if (isSyncingAll) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(13.dp),
+                                                color = Color.Black,
+                                                strokeWidth = 1.8.dp
+                                            )
+                                        } else {
+                                            Text(
+                                                "Sync All",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color(0xFF09090B)
+                                            )
+                                        }
+                                    }
                                 }
 
                                 Text(
-                                    text = "Unsynchronized clippings are cached locally. Sync or delete items individually below.",
+                                    text = "Auto-syncs in background when online, or tap Sync All below.",
                                     color = Color(0xFFCBD5E1),
-                                    fontSize = 12.sp,
+                                    fontSize = 11.5.sp,
                                     lineHeight = 16.sp
                                 )
 
@@ -579,7 +716,7 @@ fun MainScreen(
                                     ) {
                                         Column(
                                             modifier = Modifier.padding(12.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
                                             Text(
                                                 text = fact.text,
@@ -588,6 +725,15 @@ fun MainScreen(
                                                 maxLines = 3,
                                                 overflow = TextOverflow.Ellipsis
                                             )
+
+                                            if (!fact.forcedCategory.isNullOrBlank()) {
+                                                Text(
+                                                    text = "Category: ${fact.forcedCategory}",
+                                                    color = Color(0xFF60A5FA),
+                                                    fontSize = 10.sp,
+                                                    fontFamily = FontFamily.Monospace
+                                                )
+                                            }
 
                                             if (fact.sourceTitle.isNotEmpty() || fact.sourceUrl.isNotEmpty()) {
                                                 val sourceText = listOfNotNull(
@@ -610,7 +756,10 @@ fun MainScreen(
                                             ) {
                                                 TextButton(
                                                     onClick = { onDeleteClick(fact.id) },
-                                                    colors = ButtonDefaults.textButtonColors(contentColor = Color(0xFFEF4444))
+                                                    enabled = !isSyncingAll && syncingItemId != fact.id,
+                                                    colors = ButtonDefaults.textButtonColors(
+                                                        contentColor = Color(0xFFEF4444)
+                                                    )
                                                 ) {
                                                     Text("Delete", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                                 }
@@ -619,7 +768,7 @@ fun MainScreen(
 
                                                 Button(
                                                     onClick = { onSyncSingleClick(fact) },
-                                                    enabled = isOnline && (syncingItemId != fact.id),
+                                                    enabled = isOnline && !isSyncingAll && syncingItemId != fact.id,
                                                     colors = ButtonDefaults.buttonColors(
                                                         containerColor = Color(0xFF3B82F6),
                                                         disabledContainerColor = Color(0xFF1E1E26)
@@ -634,7 +783,12 @@ fun MainScreen(
                                                             strokeWidth = 1.5.dp
                                                         )
                                                     } else {
-                                                        Text("Sync", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                        Text(
+                                                            "Sync",
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = Color.White
+                                                        )
                                                     }
                                                 }
                                             }
@@ -646,7 +800,6 @@ fun MainScreen(
                     }
 
                     if (showSettings) {
-                        // Settings Section Container
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -659,7 +812,7 @@ fun MainScreen(
                                 verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 Text(
-                                    text = "WORKSPACE ENDPOINT",
+                                    text = "WORKSPACE CONNECTION",
                                     color = Color(0xFF06B6D4),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 10.sp,
@@ -671,24 +824,37 @@ fun MainScreen(
                                     value = vercelUrlInput,
                                     onValueChange = { vercelUrlInput = it },
                                     label = { Text("Vercel App Domain Link", color = Color(0xFF94A3B8), fontSize = 12.sp) },
-                                    placeholder = { Text("https://your-deployment.vercel.app") },
+                                    placeholder = { Text("https://factbook-orcin.vercel.app") },
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true,
                                     shape = RoundedCornerShape(14.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = Color.White,
-                                        unfocusedTextColor = Color.White,
-                                        focusedContainerColor = textInputFieldBg,
-                                        unfocusedContainerColor = textInputFieldBg,
-                                        focusedBorderColor = focusedBorderColor,
-                                        unfocusedBorderColor = Color(0x1AFFFFFF),
-                                        cursorColor = focusedBorderColor
-                                    )
+                                    colors = inputColors
+                                )
+
+                                OutlinedTextField(
+                                    value = accessTokenInput,
+                                    onValueChange = { accessTokenInput = it },
+                                    label = { Text("Workspace Access Token (Optional)", color = Color(0xFF94A3B8), fontSize = 12.sp) },
+                                    placeholder = { Text("Matches server APP_ACCESS_TOKEN") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                                    trailingIcon = {
+                                        TextButton(onClick = { showToken = !showToken }) {
+                                            Text(
+                                                text = if (showToken) "Hide" else "Show",
+                                                fontSize = 11.sp,
+                                                color = Color(0xFF94A3B8)
+                                            )
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = inputColors
                                 )
 
                                 Button(
                                     onClick = {
-                                        onSaveVercelUrl(vercelUrlInput)
+                                        onSaveSettings(vercelUrlInput, accessTokenInput)
                                         showSettings = false
                                     },
                                     modifier = Modifier.fillMaxWidth(),
@@ -703,13 +869,17 @@ fun MainScreen(
                                             .padding(vertical = 14.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text("Save Workspace Link", fontWeight = FontWeight.Bold, color = Color.White, fontSize = 13.sp)
+                                        Text(
+                                            "Save Workspace Config",
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White,
+                                            fontSize = 13.sp
+                                        )
                                     }
                                 }
                             }
                         }
                     } else {
-                        // Capture Workstation Form
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -719,7 +889,7 @@ fun MainScreen(
                         ) {
                             Column(
                                 modifier = Modifier.padding(18.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
                             ) {
                                 Text(
                                     text = "CAPTURE WORKSTATION",
@@ -730,7 +900,6 @@ fun MainScreen(
                                     letterSpacing = 1.sp
                                 )
 
-                                // Text Input
                                 OutlinedTextField(
                                     value = textInput,
                                     onValueChange = { textInput = it },
@@ -740,18 +909,15 @@ fun MainScreen(
                                         .heightIn(min = 120.dp),
                                     maxLines = 8,
                                     shape = RoundedCornerShape(16.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = Color.White,
-                                        unfocusedTextColor = Color.White,
-                                        focusedContainerColor = textInputFieldBg,
-                                        unfocusedContainerColor = textInputFieldBg,
-                                        focusedBorderColor = focusedBorderColor,
-                                        unfocusedBorderColor = Color(0x1AFFFFFF),
-                                        cursorColor = focusedBorderColor
-                                    )
+                                    colors = inputColors
                                 )
 
-                                // Source Title
+                                CategoryDropdownField(
+                                    selectedCategory = selectedCategory,
+                                    onCategorySelected = { selectedCategory = it },
+                                    fieldBackground = textInputFieldBg
+                                )
+
                                 OutlinedTextField(
                                     value = sourceTitleInput,
                                     onValueChange = { sourceTitleInput = it },
@@ -759,37 +925,19 @@ fun MainScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true,
                                     shape = RoundedCornerShape(16.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = Color.White,
-                                        unfocusedTextColor = Color.White,
-                                        focusedContainerColor = textInputFieldBg,
-                                        unfocusedContainerColor = textInputFieldBg,
-                                        focusedBorderColor = focusedBorderColor,
-                                        unfocusedBorderColor = Color(0x1AFFFFFF),
-                                        cursorColor = focusedBorderColor
-                                    )
+                                    colors = inputColors
                                 )
 
-                                // Source URL
                                 OutlinedTextField(
                                     value = sourceUrlInput,
                                     onValueChange = { sourceUrlInput = it },
-                                    label = { Text("Source Web URL", color = Color(0xFF94A3B8), fontSize = 12.sp) },
+                                    label = { Text("Source Web URL (Optional)", color = Color(0xFF94A3B8), fontSize = 12.sp) },
                                     modifier = Modifier.fillMaxWidth(),
                                     singleLine = true,
                                     shape = RoundedCornerShape(16.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = Color.White,
-                                        unfocusedTextColor = Color.White,
-                                        focusedContainerColor = textInputFieldBg,
-                                        unfocusedContainerColor = textInputFieldBg,
-                                        focusedBorderColor = focusedBorderColor,
-                                        unfocusedBorderColor = Color(0x1AFFFFFF),
-                                        cursorColor = focusedBorderColor
-                                    )
+                                    colors = inputColors
                                 )
 
-                                // Context Remarks
                                 OutlinedTextField(
                                     value = contextInput,
                                     onValueChange = { contextInput = it },
@@ -797,31 +945,32 @@ fun MainScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     maxLines = 3,
                                     shape = RoundedCornerShape(16.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = Color.White,
-                                        unfocusedTextColor = Color.White,
-                                        focusedContainerColor = textInputFieldBg,
-                                        unfocusedContainerColor = textInputFieldBg,
-                                        focusedBorderColor = focusedBorderColor,
-                                        unfocusedBorderColor = Color(0x1AFFFFFF),
-                                        cursorColor = focusedBorderColor
-                                    )
+                                    colors = inputColors
                                 )
 
-                                Spacer(modifier = Modifier.height(4.dp))
+                                Spacer(modifier = Modifier.height(2.dp))
 
                                 Button(
                                     onClick = {
                                         isSubmitting = true
-                                        onSubmit(vercelUrlInput, textInput, sourceUrlInput, sourceTitleInput, contextInput) {
+                                        onSubmit(
+                                            textInput,
+                                            sourceUrlInput,
+                                            sourceTitleInput,
+                                            contextInput,
+                                            selectedCategory
+                                        ) { shouldClear ->
                                             isSubmitting = false
-                                            textInput = ""
-                                            sourceUrlInput = ""
-                                            sourceTitleInput = ""
-                                            contextInput = ""
+                                            if (shouldClear) {
+                                                textInput = ""
+                                                sourceUrlInput = ""
+                                                sourceTitleInput = ""
+                                                contextInput = ""
+                                                selectedCategory = ""
+                                            }
                                         }
                                     },
-                                    enabled = textInput.isNotEmpty() && !isSubmitting,
+                                    enabled = textInput.isNotBlank() && !isSubmitting,
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(16.dp),
                                     colors = ButtonDefaults.buttonColors(
@@ -834,7 +983,8 @@ fun MainScreen(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .background(
-                                                brush = if (textInput.isNotEmpty()) actionButtonGradient else Brush.horizontalGradient(listOf(Color(0xFF1E1E26), Color(0xFF1E1E26))),
+                                                brush = if (textInput.isNotBlank()) actionButtonGradient
+                                                else Brush.horizontalGradient(listOf(Color(0xFF1E1E26), Color(0xFF1E1E26))),
                                                 shape = RoundedCornerShape(16.dp)
                                             )
                                             .padding(vertical = 14.dp),
@@ -848,9 +998,9 @@ fun MainScreen(
                                             )
                                         } else {
                                             Text(
-                                                text = if (isOnline) "Index Evidence Item" else "Save Offline & Queue",
+                                                text = if (isOnline) "Index & Sync to Google Docs" else "Save Offline & Auto-Sync",
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (textInput.isNotEmpty()) Color.White else Color.Gray,
+                                                color = if (textInput.isNotBlank()) Color.White else Color.Gray,
                                                 fontSize = 13.sp
                                             )
                                         }
