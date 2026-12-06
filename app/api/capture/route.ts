@@ -15,6 +15,9 @@ import {
 } from "@/lib/gdocs";
 import { getRecord, isKvConfigured, updateRecord, upsertRecord } from "@/lib/kv";
 
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
 // Safe loop-fallback Gemini caller
 async function executeGeminiWithFallback(
   keys: string[],

@@ -5,6 +5,7 @@ import { syncCategoriesToGoogleDoc } from "@/lib/gdocs";
 import { getRecord, isKvConfigured, updateRecord } from "@/lib/kv";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
   const authError = requireApiAuth(req);
