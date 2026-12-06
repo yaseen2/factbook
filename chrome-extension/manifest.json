@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Scholar's Ledger Capture",
-  "version": "1.1",
-  "description": "Structure text clippings and send them to your Scholar's Research Ledger and Google Docs.",
+  "version": "1.2",
+  "description": "Zero-interruption background text capture into Scholar's Research Ledger and Google Docs.",
   "icons": {
     "16": "icons/icon-16.png",
     "48": "icons/icon-48.png",
@@ -32,12 +32,19 @@
     }
   },
   "commands": {
+    "quick-capture": {
+      "suggested_key": {
+        "default": "Alt+Shift+Q",
+        "mac": "Alt+Shift+Q"
+      },
+      "description": "Quick Capture highlighted text immediately (no modal)"
+    },
     "capture-selection": {
       "suggested_key": {
         "default": "Alt+Shift+C",
         "mac": "Alt+Shift+C"
       },
-      "description": "Open Scholar's Ledger Capture modal for highlighted text"
+      "description": "Open Scholar's Ledger corner card to add remarks or pick a category"
     }
   }
 }

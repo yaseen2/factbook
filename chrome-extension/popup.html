@@ -5,7 +5,7 @@
   <style>
     * { box-sizing: border-box; }
     body {
-      width: 330px;
+      width: 345px;
       margin: 0;
       padding: 0;
       font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
@@ -13,10 +13,10 @@
       color: #E2E8F0;
     }
     .container {
-      padding: 18px;
+      padding: 16px;
       display: flex;
       flex-direction: column;
-      gap: 14px;
+      gap: 13px;
     }
     .header {
       display: flex;
@@ -35,13 +35,12 @@
     }
     .badge {
       font-family: monospace;
-      font-size: 8px;
+      font-size: 8.5px;
       background: rgba(99, 102, 241, 0.2);
       color: #A5B4FC;
       padding: 2px 6px;
       border-radius: 4px;
       font-weight: 700;
-      letter-spacing: 0.05em;
     }
     .form-group {
       display: flex;
@@ -142,12 +141,102 @@
     .divider {
       border-top: 1px dashed rgba(255, 255, 255, 0.08);
     }
-    .footer {
+    .failed-box {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      background: rgba(244, 63, 94, 0.08);
+      border: 1px solid rgba(244, 63, 94, 0.28);
+      border-radius: 10px;
+      padding: 10px;
+    }
+    .failed-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .failed-title {
+      font-family: monospace;
       font-size: 10px;
-      color: #64748B;
-      text-align: center;
-      border-top: 1px solid rgba(255, 255, 255, 0.05);
-      padding-top: 8px;
+      font-weight: 700;
+      color: #FDA4AF;
+      text-transform: uppercase;
+    }
+    .btn-mini {
+      padding: 4px 8px;
+      font-size: 10.5px;
+      font-weight: 600;
+      border-radius: 6px;
+      border: none;
+      cursor: pointer;
+    }
+    .btn-mini-retry {
+      background: #3B82F6;
+      color: #FFFFFF;
+    }
+    .btn-mini-retry:hover {
+      background: #2563EB;
+    }
+    .btn-mini-del {
+      background: rgba(244, 63, 94, 0.18);
+      color: #FDA4AF;
+    }
+    .btn-mini-del:hover {
+      background: rgba(244, 63, 94, 0.3);
+    }
+    .failed-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 150px;
+      overflow-y: auto;
+    }
+    .failed-item {
+      background: #12111A;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 8px;
+      padding: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .failed-snippet {
+      font-size: 11px;
+      color: #F1F5F9;
+      line-height: 1.35;
+      word-break: break-word;
+    }
+    .failed-err {
+      font-size: 10px;
+      color: #FDA4AF;
+      line-height: 1.3;
+      word-break: break-word;
+    }
+    .failed-item-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 6px;
+    }
+    .shortcuts-box {
+      background: #12111A;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 10.5px;
+      color: #94A3B8;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    kbd {
+      background: #1E1C2E;
+      border: 1px solid #353252;
+      color: #E2E8F0;
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-family: monospace;
+      font-size: 10px;
     }
   </style>
 </head>
@@ -158,10 +247,19 @@
         <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="color:#818CF8;"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
         <span>Scholar's Ledger</span>
       </div>
-      <span class="badge">v1.1</span>
+      <span class="badge">v1.2</span>
     </div>
 
     <div class="alert" id="status-banner"></div>
+
+    <!-- Failed Captures Retry Queue -->
+    <div class="failed-box" id="failed-queue-box">
+      <div class="failed-header">
+        <span class="failed-title" id="failed-queue-title">Failed Captures (0)</span>
+        <button class="btn-mini btn-mini-retry" id="retry-all-btn" type="button">Retry All</button>
+      </div>
+      <div class="failed-list" id="failed-queue-list"></div>
+    </div>
 
     <div class="form-group">
       <label for="ledger-url-input">Web Ledger Domain</label>
@@ -169,7 +267,7 @@
     </div>
 
     <div class="form-group">
-      <label for="access-token-input">Workspace Access Token (Optional)</label>
+      <label for="access-token-input">Workspace Access Token</label>
       <input type="password" id="access-token-input" placeholder="Matches server APP_ACCESS_TOKEN" />
     </div>
 
@@ -177,23 +275,17 @@
 
     <div class="divider"></div>
 
-    <div class="form-group">
-      <label>Sync From Web Settings Tab</label>
-      <p style="margin: 0; font-size: 10.5px; color: #94A3B8; line-height: 1.4;">
-        Open your Web Ledger Settings page and click below to copy domain, Access Token, and any optional overrides.
-      </p>
-    </div>
-
     <button class="btn btn-secondary" id="sync-credentials-btn" type="button">
-      Sync Settings from Page
+      Sync Settings from Web Settings Tab
     </button>
 
     <button class="btn btn-ghost" id="clear-credentials-btn" type="button">
-      Clear Overrides (Use Vercel Defaults)
+      Clear Client Overrides (Use Vercel Defaults)
     </button>
 
-    <div class="footer">
-      Shortcut: <strong>Alt+Shift+C</strong> on highlighted text
+    <div class="shortcuts-box">
+      <div><kbd>Alt+Shift+Q</kbd> Instant Capture (no modal)</div>
+      <div><kbd>Alt+Shift+C</kbd> Corner Card (add remarks / category)</div>
     </div>
   </div>
 

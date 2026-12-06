@@ -9,15 +9,107 @@ function showBanner(message, type) {
   }, 4200);
 }
 
+function renderFailedQueue(failedList) {
+  const box = document.getElementById("failed-queue-box");
+  const titleEl = document.getElementById("failed-queue-title");
+  const listEl = document.getElementById("failed-queue-list");
+
+  listEl.textContent = "";
+
+  if (!Array.isArray(failedList) || failedList.length === 0) {
+    box.style.display = "none";
+    return;
+  }
+
+  box.style.display = "flex";
+  titleEl.textContent = `Failed Captures (${failedList.length})`;
+
+  for (const item of failedList) {
+    const row = document.createElement("div");
+    row.className = "failed-item";
+
+    const snippet = document.createElement("div");
+    snippet.className = "failed-snippet";
+    const cleanText = (item.text || "").replace(/\s+/g, " ").trim();
+    snippet.textContent = cleanText.length > 90 ? `${cleanText.slice(0, 90)}…` : cleanText;
+
+    const err = document.createElement("div");
+    err.className = "failed-err";
+    err.textContent = item.error || "Sync failed";
+
+    const actions = document.createElement("div");
+    actions.className = "failed-item-actions";
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn-mini btn-mini-del";
+    delBtn.textContent = "Delete";
+    delBtn.addEventListener("click", () => {
+      chrome.runtime.sendMessage({ action: "DELETE_FAILED_CAPTURE", id: item.id }, () => {
+        loadFailedQueue();
+      });
+    });
+
+    const retryBtn = document.createElement("button");
+    retryBtn.type = "button";
+    retryBtn.className = "btn-mini btn-mini-retry";
+    retryBtn.textContent = "Retry";
+    retryBtn.addEventListener("click", () => {
+      retryBtn.disabled = true;
+      retryBtn.textContent = "Syncing…";
+      chrome.runtime.sendMessage({ action: "RETRY_CAPTURE", payload: item }, () => {
+        showBanner("Retrying capture in background…", "info");
+        setTimeout(loadFailedQueue, 900);
+      });
+    });
+
+    actions.appendChild(delBtn);
+    actions.appendChild(retryBtn);
+
+    row.appendChild(snippet);
+    row.appendChild(err);
+    row.appendChild(actions);
+    listEl.appendChild(row);
+  }
+}
+
+function loadFailedQueue() {
+  chrome.storage.local.get(["failedCaptures"], (res) => {
+    renderFailedQueue(res.failedCaptures || []);
+  });
+}
+
 document.addEventListener("DOMContentLoaded", () => {
-  chrome.storage.local.get(["ledgerUrl", "fb_token", "fb_sa"], (result) => {
+  chrome.storage.local.get(["ledgerUrl", "fb_token", "fb_sa", "failedCaptures"], (result) => {
     document.getElementById("ledger-url-input").value =
       result.ledgerUrl || "https://factbook-orcin.vercel.app";
     document.getElementById("access-token-input").value = result.fb_token || "";
 
+    renderFailedQueue(result.failedCaptures || []);
+
     const tokenNote = result.fb_token ? "Access token active" : "No access token set";
     const modeNote = result.fb_sa ? "custom client overrides" : "Vercel server defaults";
     showBanner(`${tokenNote} • Using ${modeNote}`, "info");
+  });
+});
+
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.failedCaptures) {
+    renderFailedQueue(changes.failedCaptures.newValue || []);
+  }
+});
+
+document.getElementById("retry-all-btn").addEventListener("click", () => {
+  const btn = document.getElementById("retry-all-btn");
+  btn.disabled = true;
+  btn.textContent = "Retrying…";
+  chrome.runtime.sendMessage({ action: "RETRY_ALL_FAILED" }, (res) => {
+    btn.disabled = false;
+    btn.textContent = "Retry All";
+    loadFailedQueue();
+    if (res && res.success) {
+      showBanner(`Synced ${res.synced}/${res.total} failed capture(s)!`, "success");
+    }
   });
 });
 
@@ -33,7 +125,7 @@ document.getElementById("save-config-btn").addEventListener("click", () => {
   try {
     new URL(urlInput);
   } catch {
-    showBanner("Please enter a valid URL (e.g. https://your-app.vercel.app).", "error");
+    showBanner("Please enter a valid URL (e.g. https://factbook-orcin.vercel.app).", "error");
     return;
   }
 

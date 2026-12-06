@@ -244,6 +244,8 @@ export default function SettingsPage() {
                 <input
                   id="access-token"
                   type={showToken ? "text" : "password"}
+                  autoComplete="new-password"
+                  spellCheck={false}
                   value={accessToken}
                   onChange={(e) => setAccessToken(e.target.value)}
                   placeholder="Paste your APP_ACCESS_TOKEN secret..."
@@ -598,16 +600,27 @@ export default function SettingsPage() {
                     </ol>
                   </div>
 
-                  <div className="border-t border-zinc-800/80 pt-3 bg-zinc-950/30 p-3 rounded-lg border border-dashed border-zinc-800 space-y-1">
+                  <div className="border-t border-zinc-800/80 pt-3 bg-zinc-950/30 p-3 rounded-lg border border-dashed border-zinc-800 space-y-1.5">
                     <span className="font-bold text-blue-400 text-[10.5px] font-mono block">
-                      FAST CAPTURE SHORTCUTS:
+                      ZERO-INTERRUPTION SHORTCUTS:
                     </span>
                     <p className="text-[10.5px] text-zinc-400">
-                      Highlight text on any webpage or PDF and either press{" "}
+                      <kbd className="bg-zinc-900 border border-zinc-700 px-1.5 py-0.5 rounded text-zinc-200 font-mono text-[9.5px]">
+                        Alt+Shift+Q
+                      </kbd>{" "}
+                      — <strong>Quick Capture (No Modal)</strong>: syncs highlighted text immediately in
+                      the background with a subtle corner toast.
+                    </p>
+                    <p className="text-[10.5px] text-zinc-400">
                       <kbd className="bg-zinc-900 border border-zinc-700 px-1.5 py-0.5 rounded text-zinc-200 font-mono text-[9.5px]">
                         Alt+Shift+C
                       </kbd>{" "}
-                      or right-click → <strong>&quot;Send to Scholar&apos;s Ledger&quot;</strong>.
+                      — <strong>Corner Card</strong>: opens an unblurred bottom-right card to add remarks
+                      or choose a category, then closes instantly on{" "}
+                      <kbd className="bg-zinc-900 border border-zinc-700 px-1 py-0.5 rounded text-zinc-200 font-mono text-[9px]">
+                        Ctrl+Enter
+                      </kbd>
+                      .
                     </p>
                   </div>
                 </div>
